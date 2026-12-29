@@ -125,6 +125,13 @@ pub struct Keytab {
     described: Vec<String>,
 }
 
+/// Prints the names the keys belong to (as the start-up line does), never a key: a keytab in a log or a test failure must not give the keys away.
+impl fmt::Debug for Keytab {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Keytab").field("keys", &self.described).finish()
+    }
+}
+
 impl Keytab {
     /// Reads `path` and keeps its `TERMSRV` keys (`spns`: only these names). Fails with the path in the message when the file
     /// cannot be read, is not a keytab, or has no usable key; the message lists what was skipped (`rc4-hmac` entries, names
