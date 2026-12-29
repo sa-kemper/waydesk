@@ -138,7 +138,7 @@ struct Guard {
 }
 
 /// How much longer a failed attempt that has taken `elapsed` so far waits before it is answered.
-fn failed_wait(elapsed: Duration) -> Duration {
+pub(crate) fn failed_wait(elapsed: Duration) -> Duration {
     FAILED_ANSWER.saturating_sub(elapsed)
 }
 

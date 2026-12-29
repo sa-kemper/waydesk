@@ -3,10 +3,12 @@ use core::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::Arc;
 
 use anyhow::Result;
+use ironrdp_connector::sspi::KerberosServerConfig;
 use ironrdp_pdu::rdp::capability_sets::{BitmapCodecs, server_codecs_capabilities};
 use tokio_rustls::TlsAcceptor;
 
 use super::clipboard::CliprdrServerFactory;
+use super::credssp::KerberosLoginHandler;
 use super::display::{DesktopSize, RdpServerDisplay};
 #[cfg(feature = "egfx")]
 use super::gfx::GfxServerFactory;
@@ -38,6 +40,7 @@ pub struct BuilderDone {
     sound_factory: Option<Box<dyn SoundServerFactory>>,
     connection_handler: Option<Box<dyn ConnectionHandler>>,
     credential_validator: Option<Arc<dyn CredentialValidator>>,
+    kerberos_login_handler: Option<Arc<dyn KerberosLoginHandler>>,
     #[cfg(feature = "egfx")]
     gfx_factory: Option<Box<dyn GfxServerFactory>>,
     display_suppressed: Option<Arc<AtomicBool>>,
@@ -96,6 +99,23 @@ impl RdpServerBuilder<WantsSecurity> {
             },
         }
     }
+
+    /// Hybrid (NLA) with Kerberos as the only mechanism: `kerberos` holds the service's keys (sspi's server configuration);
+    /// the login is decided by the handler given to [`with_kerberos_login_handler`](RdpServerBuilder::with_kerberos_login_handler)
+    /// and NTLM is refused, so only a client with a service ticket for this host gets in. (waydesk-server patch.)
+    pub fn with_hybrid_kerberos(
+        self,
+        acceptor: impl Into<TlsAcceptor>,
+        pub_key: Vec<u8>,
+        kerberos: Arc<KerberosServerConfig>,
+    ) -> RdpServerBuilder<WantsHandler> {
+        RdpServerBuilder {
+            state: WantsHandler {
+                addr: self.state.addr,
+                security: RdpServerSecurity::HybridKerberos((acceptor.into(), pub_key, kerberos)),
+            },
+        }
+    }
 }
 
 impl RdpServerBuilder<WantsHandler> {
@@ -138,6 +158,7 @@ impl RdpServerBuilder<WantsDisplay> {
                 cliprdr_factory: None,
                 connection_handler: None,
                 credential_validator: None,
+                kerberos_login_handler: None,
                 codecs: server_codecs_capabilities(&[]).expect("can't panic for &[]"),
                 max_request_size: RdpServerOptions::DEFAULT_MAX_REQUEST_SIZE,
                 #[cfg(feature = "egfx")]
@@ -161,6 +182,7 @@ impl RdpServerBuilder<WantsDisplay> {
                 cliprdr_factory: None,
                 connection_handler: None,
                 credential_validator: None,
+                kerberos_login_handler: None,
                 codecs: server_codecs_capabilities(&[]).expect("can't panic for &[]"),
                 max_request_size: RdpServerOptions::DEFAULT_MAX_REQUEST_SIZE,
                 #[cfg(feature = "egfx")]
@@ -293,6 +315,14 @@ impl RdpServerBuilder<BuilderDone> {
         self
     }
 
+    /// The handler that decides a Kerberos login ([`with_hybrid_kerberos`](RdpServerBuilder::with_hybrid_kerberos)); without one
+    /// every Kerberos login is refused. (waydesk-server patch.)
+    #[must_use]
+    pub fn with_kerberos_login_handler(mut self, handler: Option<Arc<dyn KerberosLoginHandler>>) -> Self {
+        self.state.kerberos_login_handler = handler;
+        self
+    }
+
     /// Inject a shared NetworkAutoDetect RTT handle (milliseconds, `u32::MAX`
     /// until the first measurement). The server writes the latest measured RTT
     /// to the same instance the backend reads. When not called, the server
@@ -325,6 +355,7 @@ impl RdpServerBuilder<BuilderDone> {
             self.state.autodetect_rtt,
         );
         server.set_credential_validator(self.state.credential_validator);
+        server.set_kerberos_login_handler(self.state.kerberos_login_handler);
         server
     }
 }

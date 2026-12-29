@@ -600,6 +600,9 @@ pub const NOTE_SERVER_ADDED: u8 = 4;
 pub const NOTE_SERVER_CODE: u8 = 5;
 pub const NOTE_SERVER_REVOKED: u8 = 6;
 pub const NOTE_SERVER_REMOVED: u8 = 7;
+/// The daemon's client logged in with a Kerberos ticket and the password it delegated; `target` is the principal (`ana@example.com`).
+/// The helper writes it only on a connection that has passed `Authenticate`, so it is a note on a login the helper checked itself.
+pub const NOTE_LOGIN_KERBEROS: u8 = 8;
 
 /// Why a new session was refused (`HelperResp::Refused`).
 pub const REFUSED_MEMORY: u8 = 1;

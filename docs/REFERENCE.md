@@ -67,6 +67,7 @@ Packages, commands, units, ports and files of Waydesk. The short version is on [
 - `/etc/xdg/waydesk/sway.conf`: the session's sway config (fallback: /usr/share/waydesk/sway-minimal.conf)
 - `/usr/lib/waydesk/bin`: private sway, swaymsg and swaybar; first in the session's PATH
 - `/run/waydesk/`: helper and session sockets
+- `/etc/waydesk/krb5.keytab`: the Kerberos keys of this machine for the RDP login (`WAYDESK_KERBEROS_KEYTAB`; root:waydesk 0640; see `KERBEROS-DESIGN.md`)
 - `/etc/waydesk/agent.json`: the agent's portal address, key and pin; `/var/lib/waydesk-agent/managed`: the accounts the portal manages on this server (`adopt/NAME`: handed over, not yet assigned)
 - `/var/lib/waydesk-web/`: the portal's people, servers, authenticator records and audit log (`people.json`, `fleet.json`, `audit.jsonl`), all 0600
 - `/var/log/waydesk/audit.log`: the audit log (root, readable by the group `adm`); rotated weekly by `/etc/logrotate.d/waydesk`, 26 weeks kept. See "Audit log" below
@@ -88,6 +89,7 @@ also have `seq`, a counter since the helper started (a gap means a lost line). P
 |---|---|---|
 | `audit.start` | `required` | the helper starts |
 | `login` | `user`, `uid`, `source`; on failure `reason`: `bad_password`, `empty_password`, `unknown_user`, `not_in_group`, `no_login_shell`, `not_allowed`, `rate_limited`, `audit_unavailable` | every password check |
+| `login.kerberos` | `user`, `uid`, `source`, `via` (`rdp`), `principal` | a client logged in with a Kerberos ticket and the password it delegated; follows the `login` line of the same connection |
 | `login.lockout` | `scope` (`account` or `source`), `user`, `source`, `seconds`, `lockouts` | a limit on failures starts |
 | `login.guessing` | `user`, `failures`, `window_min` | many failures of one account from any address |
 | `session.start` / `session.reconnect` | `user`, `uid`, `source` | a new session, or one taken over |
@@ -105,4 +107,4 @@ logs a warning and logins go on. Connections that never log in, and addresses re
 - `waydesk-admin cert [status | local-ca | reissue | export-ca | install | self-signed]`: the certificate clients check
 - `waydesk-admin vpn [status | init | add NAME | show NAME | list | remove NAME]`: a WireGuard VPN for the port
 - `waydesk-setup-admin ... --access local|lan|vpn`: choose how clients reach the port while making the first administrator
-- `/etc/default/waydesk`: `WAYDESK_BIND`, `WAYDESK_ALLOW_FROM`, `WAYDESK_TCP_CONGESTION` and the other options
+- `/etc/default/waydesk`: `WAYDESK_BIND`, `WAYDESK_ALLOW_FROM`, `WAYDESK_TCP_CONGESTION`, `WAYDESK_KERBEROS_*` (a Kerberos login for domain-joined clients, off unless the keytab is named; `KERBEROS-DESIGN.md`) and the other options

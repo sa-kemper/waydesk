@@ -36,6 +36,7 @@ use tracing::{debug, error, trace, warn};
 
 use crate::autodetect::{AutoDetectManager, RttSnapshot};
 use crate::clipboard::CliprdrServerFactory;
+use crate::credssp::{self, KerberosLoginHandler};
 use crate::display::{DisplayUpdate, RdpServerDisplay};
 use crate::echo::{EchoDvcBridge, EchoServerHandle, EchoServerMessage, build_echo_request};
 use crate::encoder::{UpdateEncoder, UpdateEncoderCodecs};
@@ -291,6 +292,9 @@ pub enum RdpServerSecurity {
     Tls(TlsAcceptor),
     /// Used for both hybrid + hybrid-ex.
     Hybrid((TlsAcceptor, Vec<u8>)),
+    /// Hybrid and hybrid-ex with Kerberos as the only mechanism: the keys of the service (sspi's server configuration),
+    /// and the embedder's [`KerberosLoginHandler`] decides the login (waydesk-server patch).
+    HybridKerberos((TlsAcceptor, Vec<u8>, Arc<ironrdp_connector::sspi::KerberosServerConfig>)),
 }
 
 impl RdpServerSecurity {
@@ -298,7 +302,9 @@ impl RdpServerSecurity {
         match self {
             RdpServerSecurity::None => nego::SecurityProtocol::empty(),
             RdpServerSecurity::Tls(_) => nego::SecurityProtocol::SSL,
-            RdpServerSecurity::Hybrid(_) => nego::SecurityProtocol::HYBRID | nego::SecurityProtocol::HYBRID_EX,
+            RdpServerSecurity::Hybrid(_) | RdpServerSecurity::HybridKerberos(_) => {
+                nego::SecurityProtocol::HYBRID | nego::SecurityProtocol::HYBRID_EX
+            }
         }
     }
 }
@@ -451,6 +457,10 @@ pub struct RdpServer {
     ev_receiver: Arc<Mutex<mpsc::UnboundedReceiver<ServerEvent>>>,
     creds: Option<Credentials>,
     credential_validator: Option<Arc<dyn CredentialValidator>>,
+    /// Decides a Kerberos login ([`RdpServerSecurity::HybridKerberos`]); `None` refuses every one (waydesk-server patch).
+    kerberos_login_handler: Option<Arc<dyn KerberosLoginHandler>>,
+    /// The handler accepted this connection's Kerberos login (waydesk-server patch).
+    kerberos_accepted: bool,
     local_addr: Option<SocketAddr>,
     autodetect: Option<AutoDetectManager>,
     connection_handler: Option<Box<dyn ConnectionHandler>>,
@@ -549,6 +559,8 @@ impl RdpServer {
             ev_receiver: Arc::new(Mutex::new(ev_receiver)),
             creds: None,
             credential_validator: None,
+            kerberos_login_handler: None,
+            kerberos_accepted: false,
             local_addr: None,
             autodetect: None,
             connection_handler,
@@ -583,6 +595,11 @@ impl RdpServer {
     /// Not used for CredSSP/Hybrid connections (those use pre-loaded credentials).
     pub fn set_credential_validator(&mut self, validator: Option<Arc<dyn CredentialValidator>>) {
         self.credential_validator = validator;
+    }
+
+    /// Set or clear the handler that decides Kerberos logins ([`RdpServerSecurity::HybridKerberos`]). (waydesk-server patch.)
+    pub fn set_kerberos_login_handler(&mut self, handler: Option<Arc<dyn KerberosLoginHandler>>) {
+        self.kerberos_login_handler = handler;
     }
 
     pub fn event_sender(&self) -> &mpsc::UnboundedSender<ServerEvent> {
@@ -810,6 +827,8 @@ impl RdpServer {
         // here also covers backends that share an externally-created Arc via
         // `set_display_suppressed_handle()`.
         self.display_suppressed.store(false, Ordering::Relaxed);
+        // waydesk-server patch: a Kerberos acceptance belongs to one connection.
+        self.kerberos_accepted = false;
 
         let framed = TokioFramed::new(stream);
 
@@ -832,6 +851,7 @@ impl RdpServer {
                     let tls_acceptor = match &self.opts.security {
                         RdpServerSecurity::Tls(acceptor) => acceptor,
                         RdpServerSecurity::Hybrid((acceptor, _)) => acceptor,
+                        RdpServerSecurity::HybridKerberos((acceptor, _, _)) => acceptor,
                         RdpServerSecurity::None => unreachable!(),
                     };
                     let accept = match tls_acceptor.accept(stream).await {
@@ -892,6 +912,27 @@ impl RdpServer {
                 None,
             )
             .await?;
+        }
+
+        // waydesk-server patch: NLA with Kerberos only; the embedder's handler decides before the connection goes on.
+        let kerberos = match &self.opts.security {
+            RdpServerSecurity::HybridKerberos((_, pub_key, config)) => Some((pub_key.clone(), Arc::clone(config))),
+            _ => None,
+        };
+        if let Some((pub_key, config)) = kerberos {
+            let handler = self.kerberos_login_handler.clone();
+            let login = credssp::accept_kerberos(
+                &mut framed,
+                &mut acceptor,
+                &mut ironrdp_tokio::reqwest::ReqwestNetworkClient::new(),
+                "rdp-client".to_owned().into(),
+                pub_key,
+                (*config).clone(),
+                handler.as_deref(),
+            )
+            .await?;
+            debug!(principal = ?login.principal, "Kerberos login accepted");
+            self.kerberos_accepted = true;
         }
 
         let framed = self.accept_finalize(framed, acceptor).await?;
@@ -1403,7 +1444,16 @@ impl RdpServer {
         // (PAM/LDAP/DB) are I/O-bound. On rejection, deny with a ServerSetErrorInfoPdu before
         // closing, matching the acceptor's exact-match denial path.
         // A deactivation-reactivation (a resize) carries no credentials: the connection was validated when it began.
-        if let Some(validator) = self.credential_validator.clone().filter(|_| !reactivation) {
+        // waydesk-server patch: on a Kerberos connection the login happened in CredSSP and the Client Info password is not
+        // the login, so the validator is not asked; a Kerberos connection that got here without the handler's acceptance
+        // is refused (defence in depth: `accept_kerberos` already ends such a connection).
+        let kerberos = matches!(self.opts.security, RdpServerSecurity::HybridKerberos(_));
+        if kerberos && !reactivation && !self.kerberos_accepted {
+            warn!("Kerberos connection without an accepted login");
+            send_access_denied(result.io_channel_id, result.user_channel_id, writer).await?;
+            bail!("kerberos login missing");
+        }
+        if let Some(validator) = self.credential_validator.clone().filter(|_| !reactivation && !kerberos) {
             if let Some(creds) = &result.credentials {
                 match validator.validate(creds).await {
                     Ok(CredentialDecision::Accept) => {

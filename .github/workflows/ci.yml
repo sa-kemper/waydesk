@@ -1,0 +1,49 @@
+# Build and test in the Debian 13 container the package is built in (packaging/Dockerfile.build): the only compiler this repository has.
+# The apt list below is that file's list, verbatim; keep the two the same.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test (Debian 13)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    container: debian:13
+    env:
+      CARGO_HOME: /opt/cargo
+      RUSTUP_HOME: /opt/rustup
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Install the build packages (the list of packaging/Dockerfile.build)
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential pkg-config curl ca-certificates git cmake nasm \
+            libwayland-dev libxkbcommon-dev libssl-dev libpam0g-dev dpkg-dev \
+            libva-dev libdrm-dev libgbm-dev clang libclang-dev
+      - uses: actions/checkout@v4
+      - name: Cache the cargo registry and the build output
+        uses: actions/cache@v4
+        with:
+          path: |
+            /opt/cargo/registry
+            /opt/cargo/git
+            target
+          key: debian13-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: debian13-cargo-
+      - name: Install rustup (minimal profile)
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh
+          sh /tmp/rustup.sh -y --profile minimal --no-modify-path
+          echo /opt/cargo/bin >> "$GITHUB_PATH"
+      - name: Build
+        run: cargo build --release
+      - name: Test
+        run: cargo test --release

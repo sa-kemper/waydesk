@@ -104,3 +104,20 @@ WAYDESK_SESSION_ARGS=
 # A login screen for a client that connects without a password (Windows' mstsc with none saved). On by default: a client that has not
 # signed in can hold a connection for up to 2 minutes and send it keys. off: such a client is refused.
 #WAYDESK_LOGIN_SCREEN=off
+
+# Kerberos login (NLA) for domain-joined clients (docs/KERBEROS-DESIGN.md). Off unless the keytab is named. With it, the RDP port offers NLA
+# only: a client with a Kerberos ticket for this machine (TERMSRV/HOST, from Active Directory or another KDC) logs in without the login screen,
+# and the password the client sends along (CredSSP delegates it) is still checked by the helper through PAM, so the account must resolve here
+# (sssd or winbind) and its domain password must work with PAM. A client without a ticket (connecting by IP address, a PC outside the domain)
+# is refused on this port; the portal's browser stream is not affected. The keytab is read at start (a change needs a restart) and must be
+# readable by the waydesk group: install -o root -g waydesk -m 0640 krb5.keytab /etc/waydesk/krb5.keytab; klist -k -e shows the entries,
+# which must include aes256-cts-hmac-sha1-96 for TERMSRV/HOST (RC4 cannot be used). sssd and adcli renew the machine account's password on
+# their own (Active Directory: every 30 days) and rewrite /etc/krb5.keytab, not this copy: export it again and restart waydesk after a renewal,
+# or set ad_maximum_machine_account_password_age = 0 in sssd.conf.
+#WAYDESK_KERBEROS_KEYTAB=/etc/waydesk/krb5.keytab
+# The realms whose accounts may log in (required with the keytab; space separated). A principal of another realm is refused.
+#WAYDESK_KERBEROS_REALMS="EXAMPLE.COM"
+# Which service names to take from the keytab (default: every TERMSRV/... entry).
+#WAYDESK_KERBEROS_SPN="TERMSRV/desk.example.com TERMSRV/desk"
+# How the Linux account is named after ana@EXAMPLE.COM: short = ana (default), qualified = ana@example.com (sssd with use_fully_qualified_names).
+#WAYDESK_KERBEROS_NAMES=short

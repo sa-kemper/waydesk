@@ -2,6 +2,12 @@
 
 What changed, newest first. The numbered releases are the ones in the apt repository.
 
+## Unreleased
+
+**Kerberos login (NLA) for domain-joined clients**, off unless a keytab is named. With `WAYDESK_KERBEROS_KEYTAB` and `WAYDESK_KERBEROS_REALMS` in `/etc/default/waydesk` the RDP port offers NLA only: a Windows PC joined to the same domain logs in with the Kerberos ticket it already holds for `TERMSRV/HOST`, without the login screen, and the password it delegates (CredSSP) is still checked by the root helper through PAM, so the helper, its counters, delay and audit line are unchanged; the audit log gains `login.kerberos` with the principal. `WAYDESK_KERBEROS_SPN` chooses the service names taken from the keytab and `WAYDESK_KERBEROS_NAMES=qualified` maps `ana@EXAMPLE.COM` to `ana@example.com` for sssd with fully qualified names. Clients without a ticket (by IP address, outside the domain) are refused on that port; the portal's browser stream and the gateway port stay plain TLS. Without the keytab nothing changes. Not yet tried against a domain: the design, its limits (a replay cache per connection, AES256 only, a keytab that goes stale when the machine account's password is renewed) and the test plan are in `docs/KERBEROS-DESIGN.md` and `docs/decisions/017-kerberos-nla.md`.
+
+**A CI workflow.** GitHub Actions builds and tests every push and pull request in a Debian 13 container with the packages of `packaging/Dockerfile.build` (`cargo build --release`, `cargo test --release`); there was no automated build before.
+
 ## 2026-12-13 · 0.6.2
 
 **Security: upgrade every server that is enrolled in a portal.** In 0.6.0 and 0.6.1 the portal could reset the password of an account that was on the server before it, and was sent the new password. Password reset now works only on accounts the portal made or that were handed to it. Servers without a portal are not affected.

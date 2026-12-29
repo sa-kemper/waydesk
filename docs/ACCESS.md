@@ -1,6 +1,6 @@
 # Who can reach the RDP port
 
-The RDP login is a TLS login with the account's password (PAM cannot do NLA), and there is no second factor. So the port listens on `127.0.0.1` only. Four things are set: where it listens, which addresses may connect, what certificate clients
+The RDP login is a TLS login with the account's password (PAM cannot do NLA) unless Kerberos is set up for domain-joined clients (`docs/KERBEROS-DESIGN.md`), and there is no second factor. So the port listens on `127.0.0.1` only. Four things are set: where it listens, which addresses may connect, what certificate clients
 check, and, optionally, a VPN. `waydesk-admin` does each in one command, and `waydesk-setup-admin` asks the first question.
 
 ```

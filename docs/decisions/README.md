@@ -22,3 +22,4 @@ A record is not rewritten when things change: a later record supersedes it and b
 | [014](014-agpl-licence.md) | AGPL-3.0-or-later | Accepted |
 | [015](015-existing-shell-and-chromium.md) | Reuse an existing shell; Chromium as the default browser | Accepted |
 | [016](016-clipboard-files.md) | Clipboard files, in two stages behind switches | Accepted, built |
+| [017](017-kerberos-nla.md) | Kerberos login over NLA, off without a keytab | Proposed |

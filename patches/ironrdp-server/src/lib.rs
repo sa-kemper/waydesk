@@ -10,6 +10,7 @@ pub mod autodetect;
 mod builder;
 mod capabilities;
 mod clipboard;
+mod credssp; // waydesk-server patch: CredSSP with Kerberos only, decided by the embedder
 mod display;
 mod echo;
 mod encoder;
@@ -22,6 +23,9 @@ mod server;
 mod sound;
 
 pub use clipboard::CliprdrServerFactory;
+pub use credssp::{KerberosLogin, KerberosLoginHandler};
+/// sspi as the patched server sees it, so that an embedder can build a `KerberosServerConfig` without depending on sspi itself. (waydesk-server patch.)
+pub use ironrdp_connector::sspi;
 pub use display::{
     BitmapUpdate, ColorPointer, DesktopSize, DisplayUpdate, Framebuffer, PixelFormat, RGBAPointer, RdpServerDisplay,
     RdpServerDisplayUpdates, Refusal,

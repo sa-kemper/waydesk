@@ -108,6 +108,10 @@ shell's bar shows the same three buttons for the focused window instead.
     **The password then travels inside the TLS connection**: someone who intercepts it and shows another certificate could
     read it, so verify the certificate fingerprint on first use, and prefer loopback, a tunnel or a VPN on networks that are not
     controlled. Failures are delayed 2 s, and after 5 failed attempts in a row every login is refused for 60 s.
+  - Kerberos (NLA) for domain-joined clients: `WAYDESK_KERBEROS_KEYTAB` and `WAYDESK_KERBEROS_REALMS` in `/etc/default/waydesk` (with `--auth pam` or
+    `--auth helper`). The client's ticket for `TERMSRV/HOST` is checked with the machine's key, **the password travels encrypted under the Kerberos
+    session key and bound to the certificate**, and the helper still checks it with PAM. Clients without a ticket are refused on that port. See
+    `docs/KERBEROS-DESIGN.md`.
   - A self-signed certificate is fine for a start (`--cert`, `--key`). `--tls-only` forces plain TLS login with `--auth file` (testing).
 - Built on [IronRDP](https://github.com/Devolutions/IronRDP) (`ironrdp-server` 0.13 with three small local patches in
   `patches/`, see `patches/ironrdp-server.diff`) and `ironrdp-egfx`.
@@ -224,6 +228,42 @@ the connection" for `--max-active-users`; FreeRDP shows it, tested; other client
 - **Type it at the login screen.** The server shows one to a client that connects with an empty password, checks it like any other
   login, and starts no session before that. It is on by default; `WAYDESK_LOGIN_SCREEN=off` in `/etc/default/waydesk` (or
   `--no-login-screen`) and a restart of `waydesk` turn it off, and then only a saved password gets `mstsc` in.
+
+**Domain-joined Windows PCs (Kerberos).** A server joined to the same Active Directory domain as the PCs can take the Kerberos ticket the PC already
+holds, so the person is not asked for a password by the login screen; the helper still checks a password, the domain one, before it starts a session.
+Not yet tried against a real domain (the design and its test plan are in [KERBEROS-DESIGN.md](KERBEROS-DESIGN.md)). The steps, on the server:
+
+1. Join the domain so that its accounts resolve here: `realm join example.com` (sssd) or `adcli join example.com`; `getent passwd ana` must answer, and
+   `ana`'s domain password must work with PAM (`pam_sss`), because that is the check the helper runs.
+2. Register the service name the clients will ask the domain for (`TERMSRV/` and the name they type) on the machine's account, and get its key into a
+   keytab: with adcli, `adcli join --service-name TERMSRV` at the join, or `adcli update --service-name TERMSRV` on a joined machine, registers
+   `TERMSRV/desk.example.com` and `TERMSRV/DESK` and writes their keys into `/etc/krb5.keytab`; with winbind, `net ads keytab add TERMSRV` does both; on
+   a Samba domain controller, `samba-tool spn add TERMSRV/desk.example.com DESK$` and `samba-tool domain exportkeytab FILE --principal=TERMSRV/desk.example.com`.
+   On a Windows domain controller the registration is `setspn -S TERMSRV/desk.example.com DESK$` (and `setspn -S TERMSRV/desk DESK$` for the short name); the
+   keys then land in `/etc/krb5.keytab` at the next `adcli update` or `net ads keytab create`. `ktpass` makes a keytab for a dedicated service account and
+   sets that account's password while doing so: fine for such an account, not for the machine account (it would break the join). The account that holds
+   the name must have AES256 enabled (`msDS-SupportedEncryptionTypes` with AES256, the default for machine accounts); RC4 tickets cannot be used.
+3. Give the daemon a copy it may read (the system's `/etc/krb5.keytab` is root only, and the daemon takes only the `TERMSRV` entries from its copy):
+   `install -o root -g waydesk -m 0640 /etc/krb5.keytab /etc/waydesk/krb5.keytab`, and check with `klist -k -e /etc/waydesk/krb5.keytab` that it lists
+   `TERMSRV/desk.example.com@EXAMPLE.COM` with `aes256-cts-hmac-sha1-96`.
+4. In `/etc/default/waydesk`: `WAYDESK_KERBEROS_KEYTAB=/etc/waydesk/krb5.keytab` and `WAYDESK_KERBEROS_REALMS="EXAMPLE.COM"` (both required; the daemon
+   refuses to start with one and not the other). `WAYDESK_KERBEROS_SPN` limits which `TERMSRV/...` names are taken from the keytab (default: all), and
+   `WAYDESK_KERBEROS_NAMES=qualified` names the account `ana@example.com` instead of `ana`, for sssd with `use_fully_qualified_names = True`. Restart `waydesk`.
+   The clocks of the server, the clients and the domain controller must agree within 5 minutes (Kerberos' rule; `timedatectl` or chrony against the domain).
+
+On the client, connect by the name the ticket is for: `mstsc desk.example.com`, never by IP address (there is no ticket for an address, and the connection
+is refused). With the client policy "Allow delegating default credentials" (Computer Configuration, Administrative Templates, System, Credentials
+Delegation) set to `TERMSRV/*` or `TERMSRV/desk.example.com`, `mstsc` sends the Windows logon password with the ticket and the desktop opens with no
+prompt at all; without it `mstsc` asks for the password once and sends it with the ticket, which is also accepted. What is refused on that port: a connection
+by IP address, a PC outside the domain or without a ticket (`mstsc` then shows an authentication error before the login screen could appear), a smart card or
+Windows Hello logon (it delegates no password), and a password that does not match the ticket's account. The audit log then shows `login` and `login.kerberos`
+(the principal) for each connection ([REFERENCE.md](REFERENCE.md), "Audit log").
+
+Mind the key's life: sssd and adcli renew the machine account's password on their own (Active Directory's default is every 30 days) and rewrite
+`/etc/krb5.keytab`, not the copy the daemon reads, so after a renewal every Kerberos login fails until the keytab is exported again and the daemon
+restarted. Either turn the renewal off (`ad_maximum_machine_account_password_age = 0` in `sssd.conf`) or export and restart after each one (a re-read without a
+restart is a follow-up, design section 11). With `--auth pam` instead of the helper, the daemon checks the delegated password itself, with the same limits as
+today (not root: PAM can check only the daemon's own account unless sssd or winbind answers for others).
 
 ## Who may log in
 

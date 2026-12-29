@@ -67,6 +67,19 @@ impl HelperConn {
         }
     }
 
+    /// Writes an audit note about the login of this connection (`proto::NOTE_*`); `false` when the helper did not take it (an older helper).
+    pub fn audit_note(&self, event: u8, target: &str) -> Result<bool> {
+        let mut sock = self.sock.lock().unwrap();
+        match self.call(&mut sock, &HelperReq::AuditNote { event, target: target.to_owned() })? {
+            HelperResp::AuthOk => Ok(true),
+            HelperResp::Error { message } => {
+                warn!("the helper did not take the audit note: {message}");
+                Ok(false)
+            }
+            other => bail!("unexpected answer to an audit note: {other:?}"),
+        }
+    }
+
     /// Starts the session of the account that logged in on this connection; returns our end of its socket.
     pub fn start_session(&self) -> Result<UnixStream> {
         let mut sock = self.sock.lock().unwrap();

@@ -559,16 +559,22 @@ fn serve(mut sock: UnixStream, cfg: &Config, policy: &PamPolicy, sessions: &Sess
                         proto::NOTE_SERVER_CODE => "admin.server.code",
                         proto::NOTE_SERVER_REVOKED => "admin.server.revoke",
                         proto::NOTE_SERVER_REMOVED => "admin.server.remove",
+                        proto::NOTE_LOGIN_KERBEROS => "login.kerberos",
                         _ => "",
                     };
                     // Only the known notes, about a name that can be one; the administrators' notes only from an administrator.
                     let by_admin = matches!(event, proto::NOTE_TOTP_REMOVED_BY_ADMIN | proto::NOTE_SERVER_ADDED | proto::NOTE_SERVER_CODE | proto::NOTE_SERVER_REVOKED | proto::NOTE_SERVER_REMOVED);
-                    if name.is_empty() || (!target.is_empty() && !crate::adminaction::valid_name(&target)) || (by_admin && !crate::admininfo::is_admin(&user.groups)) {
+                    let kerberos = event == proto::NOTE_LOGIN_KERBEROS;
+                    // A principal has an `@` and a realm, which an account name has not; it is checked with the audit log's own rule.
+                    let target_ok = if kerberos { audit::plausible_name(&target) } else { target.is_empty() || crate::adminaction::valid_name(&target) };
+                    if name.is_empty() || !target_ok || (by_admin && !crate::admininfo::is_admin(&user.groups)) {
                         reply(&mut sock, &HelperResp::Error { message: "not a note the helper writes".into() })
                     } else {
-                        let mut e = audit::event(name, Outcome::Ok).str("user", &user.name).num("uid", user.uid.into()).source(source).str("via", "portal");
+                        // The daemon's RDP client logged in with a ticket; every other note comes from the portal.
+                        let (via, key) = if kerberos { ("rdp", "principal") } else { ("portal", "target") };
+                        let mut e = audit::event(name, Outcome::Ok).str("user", &user.name).num("uid", user.uid.into()).source(source).str("via", via);
                         if !target.is_empty() {
-                            e = e.str("target", &target);
+                            e = e.str(key, &target);
                         }
                         e.emit();
                         reply(&mut sock, &HelperResp::AuthOk)

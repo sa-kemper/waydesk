@@ -15,7 +15,7 @@ RDP exposed to the internet is attacked constantly, and the login is a Linux pas
 A tunnel or VPN removes the attack surface that matters most, and per-account counters stop a stranger from locking the owner out.
 
 ## Cost and risks
-Open: no second factor, distributed guessing is logged but not stopped (`pam_faillock` can, at the cost of lockout by strangers), the helper trusts the daemon's address, no NLA, Chromium from Flathub uses `--password-store=basic`, no fuzzing and no independent review. Two-factor login (TOTP) and LDAP/AD are planned.
+Open: no second factor, distributed guessing is logged but not stopped (`pam_faillock` can, at the cost of lockout by strangers), the helper trusts the daemon's address, no NLA, Chromium from Flathub uses `--password-store=basic`, no fuzzing and no independent review. Two-factor login (TOTP) and LDAP/AD are planned. NLA: see [017](017-kerberos-nla.md) (Kerberos, proposed 2026-12-29).
 
 ## Evidence
 `docs/THREAT-MODEL.md`, `docs/SECURITY-REVIEW.md`, `docs/ACCESS.md`, `docs/WIREGUARD.md`.

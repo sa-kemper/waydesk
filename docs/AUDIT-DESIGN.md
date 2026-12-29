@@ -168,6 +168,10 @@ version.
 - **No `audit-event` subcommand.** `waydesk-admin` runs the `access`, `cert` and `vpn` scripts itself and writes their lines from Rust after the script ends.
 - **`via` is `pkexec`, `sudo` or `root`**, not `panel`: the panel and a terminal `pkexec` look the same to the program.
 - **`admin.config`, `audit.stop` and `session.end` reasons** are not built. `session.end` has `seconds` only.
+- **`login.kerberos`** (`user`, `uid`, `source`, `via` = `rdp`, `principal`) is a second line after the `login` line of the same connection, not a `method` field on
+  `login`: the helper's `Authenticate` request did not change, so the helper learns of Kerberos only from a note the daemon sends after the helper's own password
+  check accepted on that connection; a note before that, or on a connection that has not logged in, writes nothing. The principal is text the client chose (its
+  Kerberos name) and is written only when it looks like an account name, as `user` is. `docs/KERBEROS-DESIGN.md`.
 - **`seq`** is only on the helper's lines; `waydesk-admin` is short-lived and its lines are not numbered.
 - **A lockout is logged once** (`login.lockout`, then one `login` with `reason: rate_limited`), not once per refused attempt, so a flood cannot fill the disk.
   Failed logins that reach PAM are bounded by the 2 s delay and the connection limit (at most about 30 lines a second); the logrotate file also has `maxsize 200M`.

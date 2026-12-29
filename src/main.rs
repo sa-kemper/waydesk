@@ -34,6 +34,9 @@ mod greeter;
 mod helper;
 mod helperclient;
 mod input;
+mod kerberos;
+mod kerberoslogin;
+mod keytab;
 mod link;
 mod memory;
 mod preauth;
@@ -742,6 +745,11 @@ async fn main() -> anyhow::Result<()> {
     let mut tls_only = false;
     // On by default; `--no-login-screen` or WAYDESK_LOGIN_SCREEN=off turns it off.
     let mut login_screen = !std::env::var("WAYDESK_LOGIN_SCREEN").is_ok_and(|v| v == "off" || v == "0");
+    // Kerberos login (NLA) for domain-joined clients (docs/KERBEROS-DESIGN.md): off unless the keytab is named. WAYDESK_KERBEROS_* in /etc/default/waydesk, or the flags.
+    let mut kerberos_keytab = std::env::var("WAYDESK_KERBEROS_KEYTAB").unwrap_or_default();
+    let mut kerberos_realms = std::env::var("WAYDESK_KERBEROS_REALMS").unwrap_or_default();
+    let mut kerberos_spn = std::env::var("WAYDESK_KERBEROS_SPN").unwrap_or_default();
+    let mut kerberos_names = std::env::var("WAYDESK_KERBEROS_NAMES").unwrap_or_default();
     // "file": NLA with the user:password of --credentials. "pam": the account's own password, checked through PAM,
     // over plain TLS login (see auth.rs for what that trades away).
     let mut auth_mode = "file".to_string();
@@ -825,6 +833,10 @@ async fn main() -> anyhow::Result<()> {
             "--tls-only" => tls_only = true,
             "--login-screen" => login_screen = true,
             "--no-login-screen" => login_screen = false,
+            "--kerberos-keytab" => kerberos_keytab = args.next().context("--kerberos-keytab needs a path")?,
+            "--kerberos-realms" => kerberos_realms = args.next().context("--kerberos-realms needs realms, space separated")?,
+            "--kerberos-spn" => kerberos_spn = args.next().context("--kerberos-spn needs service names like TERMSRV/host, space separated")?,
+            "--kerberos-names" => kerberos_names = args.next().context("--kerberos-names needs short or qualified")?,
             "--auth" => auth_mode = args.next().context("--auth needs file or pam")?,
             "--no-replace" => replace = Some(false),
             "--replace" => replace = Some(true),
@@ -847,6 +859,7 @@ async fn main() -> anyhow::Result<()> {
             other => anyhow::bail!("unknown argument {other}"),
         }
     }
+    let tls_only_flag = tls_only; // --tls-only as given, before PAM or the helper force plain TLS
     let compositor = compositor::select(&compositor_name)?;
     if worker {
         worker::prefer_private_bin();
@@ -887,6 +900,13 @@ async fn main() -> anyhow::Result<()> {
     let pam = auth_mode == "pam";
     anyhow::ensure!(gateway_bind.is_some() == gateway_key.is_some(), "--gateway-bind and --gateway-key go together");
     anyhow::ensure!(gateway_bind.is_none() || pam || via_helper, "--gateway-bind needs --auth pam or helper: the account the gateway names has to be checked against a login");
+    let kerberos_settings = kerberos::Settings::from_values(&kerberos_keytab, &kerberos_realms, &kerberos_spn, &kerberos_names)?;
+    anyhow::ensure!(kerberos_settings.is_none() || pam || via_helper, "a Kerberos keytab needs --auth pam or --auth helper: the password the client delegates is checked by them");
+    anyhow::ensure!(kerberos_settings.is_none() || !tls_only_flag, "--tls-only and a Kerberos keytab do not go together");
+    let kerberos = match &kerberos_settings {
+        Some(settings) => Some(kerberos::setup(settings)?), // fails fast: a keytab that cannot be read or has no TERMSRV key stops the daemon here
+        None => None,
+    };
     let tls_only = tls_only || pam || via_helper;
     let (username, password) = if pam || via_helper {
         (String::new(), String::new())
@@ -914,6 +934,7 @@ async fn main() -> anyhow::Result<()> {
         pam: if pam { Some(auth::PamPolicy::new("waydesk-server", allow_users, require_group)?) } else { None },
         credentials: (username, password),
         helper_socket: via_helper.then_some(helper_socket),
+        kerberos,
         egfx: (!no_egfx).then_some(encode::Tuning { bitrate, max_qp, fps: 30 }),
         clipboard,
         clipboard_files_in: clipboard && matches!(files_mode.as_str(), "in" | "both"),
@@ -925,6 +946,9 @@ async fn main() -> anyhow::Result<()> {
         if p.is_root() {
             warn!("running as root: any ordinary account can log in and the whole daemon, including the network side, has root rights. Development only (see docs/MULTIUSER-DESIGN.md).");
         }
+    }
+    if let Some(k) = &common.kerberos {
+        info!(summary = %k.summary, "login: Kerberos (NLA) on the RDP port, the delegated password checked as any other; the gateway port keeps plain TLS login");
     }
     if per_user && audio {
         warn!("--per-user: sound is off (it needs the root helper: the sound is recorded in the account's own session)");
@@ -987,7 +1011,7 @@ async fn main() -> anyhow::Result<()> {
                 limit_stall(&stream, peer);
                 let common = common.clone();
                 tokio::task::spawn_local(async move {
-                    serve(stream, peer, common, Some(slot), None).await;
+                    serve(stream, peer, common, Some(slot), None, true).await;
                     drop(permit);
                 });
             }
@@ -1051,6 +1075,8 @@ struct Common {
     helper_socket: Option<PathBuf>,
     /// Show a login screen to a client that sends no password (`--login-screen`).
     login_screen: bool,
+    /// Kerberos login on the RDP port (docs/KERBEROS-DESIGN.md); the gateway port never uses it.
+    kerberos: Option<kerberos::Setup>,
     credentials: (String, String),
     /// None = no graphics pipeline, bitmaps only.
     egfx: Option<encode::Tuning>,
@@ -1105,7 +1131,7 @@ async fn gateway_loop(listener: tokio::net::TcpListener, common: Arc<Common>, pe
                     Some(helper) => webstream::serve(stream, a.ip, a.account, a.ticket.unwrap_or_default(), helper, common.egfx.map_or(40_000_000, |t| t.bitrate)).await,
                     None => warn!(%peer, "browser stream refused: it needs the root helper (--auth helper)"),
                 },
-                Ok(a) => serve(stream, std::net::SocketAddr::new(a.ip, 0), common, None, Some(a.account)).await,
+                Ok(a) => serve(stream, std::net::SocketAddr::new(a.ip, 0), common, None, Some(a.account), false).await,
                 Err(why) => warn!(%peer, "connection on the gateway port refused: {why}"),
             }
             drop(permit);
@@ -1170,8 +1196,8 @@ impl ironrdp_server::CredentialValidator for LoginScreen {
 
 /// Runs one client from accept to disconnect, then removes its session. `bound_account`: the connection comes from the web gateway, which named
 /// this account (see gateway.rs); the login must be for it. `pre_slot`: the pre-login slot of a direct connection (the gateway is trusted
-/// and limits its own clients, so its connections have none).
-async fn serve(stream: tokio::net::TcpStream, peer: std::net::SocketAddr, common: Arc<Common>, mut pre_slot: Option<preauth::PreAuthSlot>, bound_account: Option<String>) {
+/// and limits its own clients, so its connections have none). `rdp_port`: a direct connection on the RDP port, the only one Kerberos applies to.
+async fn serve(stream: tokio::net::TcpStream, peer: std::net::SocketAddr, common: Arc<Common>, mut pre_slot: Option<preauth::PreAuthSlot>, bound_account: Option<String>, rdp_port: bool) {
     let started = std::time::Instant::now();
     let login = Arc::new(Mutex::new(None));
     let helper = match &common.helper_socket {
@@ -1187,6 +1213,8 @@ async fn serve(stream: tokio::net::TcpStream, peer: std::net::SocketAddr, common
         }
         None => None,
     };
+    // Kerberos applies to the RDP port only: the gateway's clients (the portal, the browser) have no ticket.
+    let kerberos = if rdp_port { common.kerberos.as_ref() } else { None };
     let slot = Arc::new(Slot::new(login.clone(), helper.clone()));
     // Set when a login was accepted, whichever way logins are checked.
     let authed = Arc::new(AtomicBool::new(false));
@@ -1206,22 +1234,28 @@ async fn serve(stream: tokio::net::TcpStream, peer: std::net::SocketAddr, common
         info!(%peer, "another session has the sound; this one is silent");
     }
 
-    let validator: Option<Arc<dyn ironrdp_server::CredentialValidator>> = match (&common.pam, &helper) {
+    let inner: Option<Arc<dyn ironrdp_server::CredentialValidator>> = match (&common.pam, &helper) {
         (Some(p), _) => Some(Arc::new(auth::PamValidator::new(p.clone(), login.clone(), peer.ip().to_string()))),
         (None, Some(h)) => Some(Arc::new(helperclient::HelperValidator::new(h.clone(), peer.ip().to_string(), authed.clone()))),
         (None, None) => None,
     };
-    let validator = match (validator, bound_account) {
+    // The gate hands the delegated password to the same check a typed password meets (kerberoslogin.rs).
+    let gate: Option<Arc<dyn ironrdp_server::KerberosLoginHandler>> = match (kerberos, &inner) {
+        (Some(k), Some(inner)) => Some(Arc::new(kerberoslogin::KerberosGate::new(k.mapper.clone(), inner.clone(), helper.clone(), peer.ip().to_string()))),
+        _ => None,
+    };
+    let validator = match (inner, bound_account) {
         (Some(inner), Some(account)) => Some(Arc::new(BoundValidator { inner, account }) as Arc<dyn ironrdp_server::CredentialValidator>),
         // Direct connections only: a connection from the gateway always carries the password.
         (Some(inner), None) if common.login_screen => Some(Arc::new(LoginScreen { inner, slot: slot.clone() }) as Arc<dyn ironrdp_server::CredentialValidator>),
         (v, _) => v,
     };
     let builder = RdpServer::builder().with_addr(peer);
-    let builder = if common.tls_only {
-        builder.with_tls(common.acceptor.clone())
-    } else {
-        builder.with_hybrid(common.acceptor.clone(), common.pub_key.clone())
+    let builder = match kerberos {
+        // NLA with Kerberos only; the login screen is not shown: the login has already happened in CredSSP, and the Client Info password is not looked at.
+        Some(k) => builder.with_hybrid_kerberos(common.acceptor.clone(), common.pub_key.clone(), k.config.clone()),
+        None if common.tls_only => builder.with_tls(common.acceptor.clone()),
+        None => builder.with_hybrid(common.acceptor.clone(), common.pub_key.clone()),
     };
     let mut server = builder
         .with_input_handler(handler.clone())
@@ -1237,7 +1271,8 @@ async fn serve(stream: tokio::net::TcpStream, peer: std::net::SocketAddr, common
         })
         .with_honor_client_desktop_size(true)
         .with_replace_on_new_connection(false)
-        .with_credential_validator(validator)
+        .with_credential_validator(if kerberos.is_some() { None } else { validator })
+        .with_kerberos_login_handler(gate)
         .build();
     if common.pam.is_none() && helper.is_none() {
         let (username, password) = common.credentials.clone();
