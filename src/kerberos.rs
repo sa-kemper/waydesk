@@ -517,3 +517,43 @@ mod tests {
         assert_eq!(config.server_properties.additional_service_keys.len(), 1, "desk and DESK, each once, whichever key came first");
     }
 }
+
+/// The AP-REQ that FreeRDP 3.15 (MIT Kerberos, a Samba domain) sent the lab on 2026-12-30, inside its SPNEGO NegTokenTarg, as the
+/// daemon logged it. sspi's acceptor refused it with "expected TgtReq or ApReq" and swallowed the reason; these tests decode the same
+/// bytes piece by piece with the crates sspi uses, so a failure names the piece. The ticket is encrypted with a throwaway lab key.
+#[cfg(test)]
+mod freerdp_ap_req {
+    use picky_krb::data_types::{ApOptions, EncryptedData, Ticket};
+    use picky_krb::gss_api::KrbMessage;
+    use picky_krb::messages::ApReq;
+
+    const TOKEN: &[u8] = include_bytes!("testdata/freerdp-3.15-apreq-spnego.bin");
+    // Offsets into TOKEN (a DER walk): the GSS-API InitialContextToken, the AP-REQ inside it, and the AP-REQ's fields.
+    const GSS: usize = 16;
+    const AP_REQ: usize = 33;
+    const OPTIONS: (usize, usize) = (53, 60);
+    const TICKET: (usize, usize) = (64, 1247);
+    const AUTHENTICATOR: (usize, usize) = (1250, 1455);
+
+    #[test]
+    fn the_ap_req_of_freerdp_decodes_with_picky_krb() {
+        let mut failed = Vec::new();
+        if let Err(e) = picky_asn1_der::from_bytes::<ApOptions>(&TOKEN[OPTIONS.0..OPTIONS.1]) {
+            failed.push(format!("ap-options: {e:?}"));
+        }
+        if let Err(e) = picky_asn1_der::from_bytes::<Ticket>(&TOKEN[TICKET.0..TICKET.1]) {
+            failed.push(format!("ticket: {e:?}"));
+        }
+        if let Err(e) = picky_asn1_der::from_bytes::<EncryptedData>(&TOKEN[AUTHENTICATOR.0..AUTHENTICATOR.1]) {
+            failed.push(format!("authenticator: {e:?}"));
+        }
+        if let Err(e) = picky_asn1_der::from_bytes::<ApReq>(&TOKEN[AP_REQ..]) {
+            failed.push(format!("ap-req: {e:?}"));
+        }
+        match KrbMessage::<ApReq>::decode_application_krb_message(&TOKEN[GSS..]) {
+            Ok(m) => assert_eq!(m.0.krb5_token_id, [1, 0], "the token id of an AP-REQ"),
+            Err(e) => failed.push(format!("gss token: {e:?}")),
+        }
+        assert!(failed.is_empty(), "sspi's decoders refuse FreeRDP's AP-REQ:\n{}", failed.join("\n"));
+    }
+}

@@ -3696,6 +3696,8 @@ dependencies = [
  "nvidia-video-codec-sdk",
  "openh264",
  "openh264-sys2",
+ "picky-asn1-der",
+ "picky-krb",
  "png",
  "serde_json",
  "tokio",

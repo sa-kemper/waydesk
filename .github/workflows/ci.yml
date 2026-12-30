@@ -91,5 +91,7 @@ jobs:
         with:
           name: lab-logs
           path: contrib/lab-kerberos/.logs
+          # The folder is a dot-folder, which upload-artifact leaves out unless told otherwise.
+          include-hidden-files: true
           retention-days: 7
           if-no-files-found: warn

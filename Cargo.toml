@@ -50,6 +50,11 @@ tokio = { version = "1", features = ["macros", "rt", "sync", "time", "net", "io-
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+[dev-dependencies]
+# The Kerberos message types sspi uses, to decode a client's token piece by piece in a test (src/kerberos.rs, `freerdp_ap_req`).
+picky-krb = "0.12"
+picky-asn1-der = "0.5"
+
 # Local patch: frame markers around surface updates (see patches/ironrdp-server.diff).
 [patch.crates-io]
 ironrdp-server = { path = "patches/ironrdp-server" }
