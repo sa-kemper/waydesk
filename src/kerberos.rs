@@ -524,7 +524,7 @@ mod tests {
 #[cfg(test)]
 mod freerdp_ap_req {
     use picky_krb::data_types::{ApOptions, EncryptedData, Ticket};
-    use picky_krb::gss_api::KrbMessage;
+    use picky_krb::gss_api::{KrbMessage, NegTokenTarg1};
     use picky_krb::messages::ApReq;
 
     const TOKEN: &[u8] = include_bytes!("testdata/freerdp-3.15-apreq-spnego.bin");
@@ -534,6 +534,19 @@ mod freerdp_ap_req {
     const OPTIONS: (usize, usize) = (53, 60);
     const TICKET: (usize, usize) = (64, 1247);
     const AUTHENTICATOR: (usize, usize) = (1250, 1455);
+
+    /// The SPNEGO envelope around it: a NegTokenTarg without negState and supportedMech, only the responseToken. sspi takes the
+    /// responseToken out of this and hands it to the Kerberos acceptor; an envelope read as empty leaves that acceptor with nothing.
+    #[test]
+    fn the_spnego_envelope_of_freerdp_yields_its_response_token() {
+        let targ = picky_asn1_der::from_bytes::<NegTokenTarg1>(TOKEN).unwrap_or_else(|e| panic!("NegTokenTarg of FreeRDP: {e:?}"));
+        let inner = targ.0;
+        let token = inner.response_token.0.map(|t| t.0.0);
+        assert_eq!(token.as_ref().map(|t| t.len()), Some(AP_REQ + (TOKEN.len() - AP_REQ) - GSS), "the responseToken is the GSS token");
+        assert_eq!(token.as_deref().map(|t| &t[..2]), Some(&TOKEN[GSS..GSS + 2]), "and it starts with the GSS-API tag");
+        assert!(inner.neg_result.0.is_none(), "negState is absent in this envelope");
+        assert!(inner.mech_list_mic.0.is_none(), "and so is the mechListMIC");
+    }
 
     #[test]
     fn the_ap_req_of_freerdp_decodes_with_picky_krb() {
