@@ -1,0 +1,8 @@
+# PAM service of waydesk-server in the lab (the package's file includes common-auth and common-account instead): the password a client
+# sends is checked against the domain controller by pam_krb5, which then asks the KDC for a ticket for the first name in the keytab
+# (TERMSRV/waydesk.example.test) and checks it with that key, so a fake KDC cannot say yes. minimum_uid leaves system accounts alone;
+# no_ccache leaves no ticket file behind. pam_permit closes the account stack for accounts pam_krb5 does not answer for (it would otherwise
+# end with nobody having said yes).
+auth     required   pam_krb5.so  minimum_uid=1000 no_ccache keytab=/shared/waydesk.keytab
+account  required   pam_krb5.so  minimum_uid=1000
+account  required   pam_permit.so

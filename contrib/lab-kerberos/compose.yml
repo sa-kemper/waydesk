@@ -1,0 +1,82 @@
+# The Kerberos lab (README.md): a Samba domain controller, a waydesk-server built by the CI, and a FreeRDP client that logs in with
+# a Kerberos ticket over NLA, all on one private Docker network. run.sh builds and starts it and reads the result; everything here
+# is throwaway: the two passwords below are the lab's defaults and protect nothing outside it.
+#
+# Names: the containers find each other by the aliases below through Docker's own DNS (dc.example.test, waydesk.example.test), so no
+# static addresses and no reliance on the domain controller's DNS. The client asks the domain for a ticket for TERMSRV/waydesk.example.test,
+# which is why the server has exactly that name.
+services:
+  dc:
+    build:
+      context: .
+      dockerfile: dc/Dockerfile
+    hostname: dc
+    domainname: example.test
+    # Samba writes the security.NTACL extended attribute on sysvol while provisioning; that attribute namespace needs CAP_SYS_ADMIN,
+    # which Docker does not grant by default. If provisioning still fails on sysvol ACLs on your Docker, replace this line with
+    # `privileged: true` (the Samba project supports a domain controller only in a privileged container).
+    cap_add: [SYS_ADMIN]
+    environment:
+      ADMIN_PASSWORD: "${LAB_ADMIN_PASSWORD:-Passw0rd!Lab}"
+      ANA_PASSWORD: "${LAB_ANA_PASSWORD:-Passw0rd!Ana}"
+      SAMBA_DEBUG: "${LAB_SAMBA_DEBUG:-1}"
+    volumes:
+      - dc-data:/var/lib/samba
+      - dc-etc:/etc/samba
+      - shared:/shared
+    networks:
+      lab:
+        aliases: [dc.example.test]
+    # Healthy once the keytab is exported, the entrypoint has finished its setup, and the running samba answers for the domain.
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /shared/waydesk.keytab && test -f /shared/dc-ready && samba-tool domain info 127.0.0.1 >/dev/null"]
+      interval: 5s
+      timeout: 15s
+      retries: 36
+      start_period: 30s
+
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    hostname: waydesk
+    domainname: example.test
+    environment:
+      # nla (the default): the Kerberos login this lab is for. tls: the same server without the keytab, plain TLS login with the password
+      # checked by pam_krb5 against the domain controller (run.sh --tls), to tell a Kerberos problem from an NLA one.
+      LAB_MODE: "${LAB_MODE:-nla}"
+      WAYDESK_LOG: "${LAB_WAYDESK_LOG:-debug}"
+    depends_on:
+      dc:
+        condition: service_healthy
+    volumes:
+      - shared:/shared:ro
+    networks:
+      lab:
+        aliases: [waydesk.example.test]
+
+  client:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    hostname: client
+    domainname: example.test
+    environment:
+      LAB_MODE: "${LAB_MODE:-nla}"
+      ANA_PASSWORD: "${LAB_ANA_PASSWORD:-Passw0rd!Ana}"
+    # The client waits for the RDP port itself (client/entrypoint.sh): the server has no health check, so that no probe connections
+    # from the server's own address show up in its log.
+    depends_on:
+      server:
+        condition: service_started
+    networks: [lab]
+
+networks:
+  lab: {}
+
+volumes:
+  # The domain's database and configuration: provisioned on the first start, kept between runs, removed by run.sh --down.
+  dc-data: {}
+  dc-etc: {}
+  # What the domain controller hands the server: the keytab and the readiness marker.
+  shared: {}

@@ -255,7 +255,8 @@ worth proposing upstream. The security review should record this as an open item
 
 ## 10. Test plan
 
-Environment (`contrib/qemu` has the VM tooling): a Samba AD DC (`samba-tool domain provision --realm EXAMPLE.COM`), a Debian 13
+Environment (`contrib/qemu` has the VM tooling; `contrib/lab-kerberos` is a docker compose stand-in for steps 3, 4 and 12 with FreeRDP as the
+client and the CI's binary, see its README.md): a Samba AD DC (`samba-tool domain provision --realm EXAMPLE.COM`), a Debian 13
 server joined with `adcli join` or `realm join` (sssd), a Windows 11 client joined to the domain, all in QEMU on one host with a
 private network and the DC as DNS. Service name: `samba-tool spn add TERMSRV/desk.example.com DESK$` (and the short name),
 then `samba-tool domain exportkeytab --principal=TERMSRV/desk.example.com@EXAMPLE.COM /etc/waydesk/krb5.keytab` (or

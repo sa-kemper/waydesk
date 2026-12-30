@@ -1,0 +1,3 @@
+# The binaries fetched from the CI, and the server log of the last run.
+.artifact/
+.logs/
