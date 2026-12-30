@@ -942,7 +942,8 @@ async fn main() -> anyhow::Result<()> {
         audio: audio && !per_user,
     });
     if let Some(p) = &common.pam {
-        info!(user = p.running_user(), root = p.is_root(), per_user, "login: PAM service waydesk-server, plain TLS login (no NLA)");
+        let wire = if common.kerberos.is_some() { "NLA with Kerberos on the RDP port, plain TLS login on the gateway port" } else { "plain TLS login (no NLA)" };
+        info!(user = p.running_user(), root = p.is_root(), per_user, wire, "login: PAM service waydesk-server");
         if p.is_root() {
             warn!("running as root: any ordinary account can log in and the whole daemon, including the network side, has root rights. Development only (see docs/MULTIUSER-DESIGN.md).");
         }

@@ -83,6 +83,7 @@ where
         Err(e) => Err(e),
     };
 
+    let mut sent: ConnectorResult<()> = Ok(());
     if hybrid_ex {
         let result = if outcome.is_ok() {
             EarlyUserAuthResult::Success
@@ -93,10 +94,13 @@ where
         buf.clear();
         result.to_buffer(&mut buf).map_err(|e| custom_err!("to_buffer", e))?;
         let response = &buf[..result.buffer_len()];
-        framed.write_all(response).await.map_err(|e| custom_err!("write all", e))?;
+        sent = framed.write_all(response).await.map_err(|e| custom_err!("write all", e));
     }
 
+    // The CredSSP error, when there is one, is the reason worth logging; a client that went away before the
+    // `AccessDenied` reached it would otherwise be reported as a failed write.
     let login = outcome?;
+    sent?;
     acceptor.mark_credssp_as_done();
     Ok(login)
 }

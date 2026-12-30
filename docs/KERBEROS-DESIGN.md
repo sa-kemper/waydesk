@@ -1,6 +1,6 @@
 # waydesk: Kerberos login over NLA (design draft, 2026-12-29)
 
-Status: a design, nothing built yet; read against the sources a second time on 2026-12-30 (the critique in the work plan). It answers the question in `docs/KERBEROS-ISSUE.md` and the open item "no NLA" of
+Status: built on 2026-12-30 (commit cb3a7d4 and the review that followed, section 12), not yet tried against a domain; read against the sources a second time on 2026-12-30 (the critique in the work plan). It answers the question in `docs/KERBEROS-ISSUE.md` and the open item "no NLA" of
 decision 009 with the smallest version that is worth having: a domain-joined Windows PC opens the desktop with its Kerberos
 ticket, and the root helper still checks a password before it starts a session. Written from the sources of sspi 0.21.3,
 ironrdp-acceptor 0.10.0 and ironrdp-connector 0.10.0 (the versions pinned by `Cargo.lock`) and from this repository; where a
@@ -168,7 +168,12 @@ its account (`setspn -S TERMSRV/desk.example.com DESK$`, or `adcli join --servic
 
 Input: the principal as sspi delivers it from the ticket: `Username::new_upn(first cname component, realm lower-cased)`, so
 `ana@example.com` for a normal principal (NT-PRINCIPAL); an NT-ENTERPRISE name is parsed as written; any other name type is
-refused by sspi before we see it. sspi keeps only the first component of a multi-component client name, so a service
+refused by sspi before we see it. For an NT-ENTERPRISE name the ticket's realm is lost on the way (sspi `client_upn` passes the
+name string alone), so rule 2 is then applied to the UPN suffix: `ana@company.com` is refused unless `company.com` is listed,
+and a hostile KDC in a trusted realm that minted such a name would pass the realm check (a compromised KDC is outside the
+threat model, section 7). Active Directory canonicalises the name a Windows client asks for and writes NT-PRINCIPAL into
+service tickets, so in practice the realm is checked; the limit is a test in `kerberos.rs`
+(`an_enterprise_name_is_judged_by_its_suffix_because_sspi_drops_the_realm`) until sspi exposes the realm. sspi keeps only the first component of a multi-component client name, so a service
 principal `host/desk.example.com@EXAMPLE.COM` reaches us as `host@example.com` and would be a candidate for an account
 called `host`; the password check is what stops it (a service has no password that PAM accepts), and a machine account
 `DESK$@EXAMPLE.COM` is refused by rule 3 (`$` is not an account character).
@@ -329,3 +334,29 @@ then `samba-tool domain exportkeytab --principal=TERMSRV/desk.example.com@EXAMPL
   a `method` field on `login` (that would need `Authenticate` to carry the method, a protocol change). Reviewers may prefer one line.
 - **IronRDP and sspi versions**: sspi's server-side Kerberos is young (fixes land in every release up to 0.24); this design
   pins what `Cargo.lock` has (0.21.3). A bug found in testing is a reason to move IronRDP first, not to patch sspi.
+
+## 12. As built (2026-12-30, differences from the draft above)
+
+- Built as drafted in commit cb3a7d4 (`patches/ironrdp-server/src/credssp.rs`, `src/keytab.rs`, `src/kerberos.rs`,
+  `src/kerberoslogin.rs`, the settings in `src/main.rs`, the note `login.kerberos` in `src/helper.rs`); nothing has been tried
+  against a domain yet, the compose lab in `contrib/lab-kerberos` is the first client test. The CI workflow is the only compiler.
+- Rule 5 of section 6 compares the account parts only (the draft compared the UPN suffix with the realm too), because Active
+  Directory lets a UPN suffix differ from the realm; the password check is what protects the account.
+- The realm check cannot see the ticket's realm for an NT-ENTERPRISE client name (section 6); documented, not fixed: sspi 0.21.3
+  gives the principal as one `Username`.
+- Under HYBRID_EX the Early User Authorization Result is written after the hook, as upstream does; when the client has gone away
+  before `AccessDenied` reaches it, the CredSSP error is reported rather than the failed write (upstream reports the write).
+- Failures before an account is known are not counted by the lockout counters, on purpose: the counters are per account and
+  address and exist to slow guessing; a client that has no ticket, a realm not listed or a name that is not an account has
+  guessed nothing, and counting such failures per address would only let a hostile domain client lock its own address. The
+  delegated password's check is counted exactly as a typed one.
+- Verified from the sources during review (sspi 0.21.3): `kerberos,!ntlm` leaves `kerberos` as the only enabled package, so
+  `negotiate_mech_type` selects MS-KRB5 or KRB5 and fails with `InvalidToken` when neither is offered; the proxy's placeholder
+  identity is stored by `Negotiate::custom_set_auth_identities` and `Kerberos::custom_set_auth_identity` and read by nothing on
+  the server side (names come from `ServerProperties::client`, keys from the ticket); `read_ts_credentials` refuses smart card
+  and other credential types with an error before the `into_auth_identity().unwrap()` in `CredSspServer`, so a client cannot
+  make it panic; the server side never sets `encryption_params.encryption_type`, so the sub-session key and every wrap use
+  AES256 whatever the ticket's type (the AES256 rule of section 5); the ticket's service name is matched by components only,
+  for the primary name and every `add_service_key` entry. Open, to be seen in the lab: sspi answers an MS-KRB5 SPNEGO
+  selection with an AP-REP token that carries the plain KRB5 OID (`kerberos/server/mod.rs`, `oids::krb5()`); Windows is
+  believed to accept it (MS-KILE describes the two as the same token format), not verified.

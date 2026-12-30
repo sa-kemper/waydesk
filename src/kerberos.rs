@@ -345,6 +345,17 @@ mod tests {
     }
 
     #[test]
+    fn an_enterprise_name_is_judged_by_its_suffix_because_sspi_drops_the_realm() {
+        // sspi delivers an NT-ENTERPRISE client name as written (`ana@company.com`) and keeps the ticket's realm to itself, so the
+        // allowlist can only be applied to the suffix: a suffix that is not listed is refused, a listed one is taken for the realm.
+        let mapper = RealmAllowlist::new(&realms(&["EXAMPLE.COM"]), NameForm::Short);
+        assert_eq!(mapper.account_for("ana@company.com"), Err("realm_not_allowed"), "an alternative UPN suffix has to be listed to be accepted");
+        let both = RealmAllowlist::new(&realms(&["EXAMPLE.COM", "company.com"]), NameForm::Short);
+        assert_eq!(both.account_for("ana@company.com"), Ok("ana".to_owned()));
+        assert_eq!(both.account_for("a@b@company.com"), Err("bad_principal"), "an enterprise name with two @ is not an account");
+    }
+
+    #[test]
     fn qualified_names_keep_the_realm_in_lower_case() {
         let mapper = RealmAllowlist::new(&realms(&["EXAMPLE.COM"]), NameForm::Qualified);
         assert_eq!(mapper.account_for("Ana@EXAMPLE.COM"), Ok("ana@example.com".to_owned()));
