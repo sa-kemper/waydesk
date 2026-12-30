@@ -28,11 +28,12 @@ services:
       lab:
         aliases: [dc.example.test]
     # Healthy once the keytab is exported, the entrypoint has finished its setup, and the running samba answers for the domain.
+    # Provisioning on a slow laptop can take a few minutes: 60 tries, 5 s apart, before compose gives the dependency up.
     healthcheck:
       test: ["CMD-SHELL", "test -s /shared/waydesk.keytab && test -f /shared/dc-ready && samba-tool domain info 127.0.0.1 >/dev/null"]
       interval: 5s
       timeout: 15s
-      retries: 36
+      retries: 60
       start_period: 30s
 
   server:

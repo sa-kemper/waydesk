@@ -1,11 +1,15 @@
 #!/bin/sh
 # The lab's client: waits for the server's RDP port, shows what the domain says about ana and the service name (kinit, kvno: the two checks
 # that tell a domain problem from an RDP one), then connects once with xfreerdp3 in authentication-only mode and ends with the exit code
-# of xfreerdp3, after a line "LAB CLIENT: exit N" that run.sh reads. 0 means the login went through to activation; 131 connection
-# failed, 132 authentication failed, 133 negotiation failed (the server offered no NLA), 134 logon failure, 124 the 90 s limit.
+# of xfreerdp3, after a line "LAB CLIENT: exit N" that run.sh reads. 0 means the login went through to activation (FreeRDP 3.15 decides
+# +auth-only only after the activation it waits up to 9 s for, then maps "no error" to 0: xf_client.c, freerdp.c); 131 connection
+# failed, 132 authentication failed (CredSSP ended in an error), 133 negotiation failed (the server offered no NLA), 134 logon failure,
+# 150 the KDC was not reachable, 154 wrong password, 124 the 90 s limit.
 #
-# LAB_MODE=nla (default): /sec:nla with Kerberos as the only mechanism (the server refuses NTLM). LAB_MODE=tls: /sec:tls, the password in
-# the TLS connection (run.sh --tls). ANA_PASSWORD: ana's domain password.
+# LAB_MODE=nla (default): /sec:nla with NTLM taken out of the client's list (the server refuses NTLM). The list FreeRDP 3 then sends in
+# SPNEGO is Kerberos user-to-user first, then Kerberos (negotiate.c lists the user-to-user mechanism first and has no switch for it);
+# see README.md, "Reading a FAIL". LAB_MODE=tls: /sec:tls, the password in the TLS connection (run.sh --tls). ANA_PASSWORD: ana's
+# domain password.
 set -u
 SERVER=waydesk.example.test
 MODE=${LAB_MODE:-nla}
@@ -44,4 +48,7 @@ echo "lab client: xfreerdp3 /v:$SERVER /u:ana /d:EXAMPLE.TEST $* /cert:ignore +a
 timeout 90 xfreerdp3 /v:"$SERVER" /u:ana /d:EXAMPLE.TEST /p:"$PASSWORD" "$@" /cert:ignore +auth-only /log-level:DEBUG
 rc=$?
 echo "LAB CLIENT: exit $rc"
+# docker compose stops the server the moment this container ends. With plain TLS the server checks the password (and writes its
+# accepted line) only after activation, which is when the client leaves: a short wait so that the line is in the log run.sh reads.
+sleep 3
 exit "$rc"

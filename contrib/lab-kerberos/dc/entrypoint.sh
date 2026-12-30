@@ -27,15 +27,18 @@ if [ ! -f /var/lib/samba/private/sam.ldb ]; then
     echo "lab dc: creating the account ana and the computer account waydesk with $SPN"
     samba-tool user create ana "$ANA_PASSWORD" --given-name=Ana --surname=Test
     samba-tool computer create waydesk --service-principal-name="$SPN"
-    # A computer account made this way has no usable key until it gets a password (a real machine sets one when it joins), and it may be
-    # disabled; the KDC issues no ticket for a disabled service. The password itself is never needed again: the keytab carries the keys.
+    # Made this way the account is disabled and has no password, so no keys (samdb.newcomputer sets UF_ACCOUNTDISABLE unless
+    # --prepare-oldjoin, which would give it the password "waydesk"). samba-tool's user commands take a computer account too (their
+    # filter is objectClass=user, and a computer is one); setpassword also clears the disabled bit, enable is kept so that a change
+    # there cannot leave the account disabled quietly. The password itself is never needed again: the keytab carries the keys.
     MACHINE_PASSWORD="$(head -c 30 /dev/urandom | base64 | tr -d '/+=')Aa1!"
     samba-tool user setpassword 'waydesk$' --newpassword="$MACHINE_PASSWORD"
     samba-tool user enable 'waydesk$'
-    # AES only on the account (msDS-SupportedEncryptionTypes 24 = AES128 + AES256), so that the keytab never carries an RC4 key: waydesk-server
-    # skips RC4 entries, and Windows clients are told not to ask for them. Samba 4.22 exports AES keys without this on a fresh domain; the
-    # attribute pins it. The change is attempted, not required: the aes256 check below is what decides.
-    ldbmodify -H /var/lib/samba/private/sam.ldb <<LDIF || echo "lab dc: could not set msDS-SupportedEncryptionTypes on the computer account; going on" >&2
+    # AES only on the account (msDS-SupportedEncryptionTypes 24 = AES128 + AES256). Required, not optional: for an account without the
+    # attribute Samba's KDC uses "kdc default domain supported enctypes", which defaults to arcfour-hmac-md5 plus AES session keys, so
+    # the service ticket would be encrypted with the RC4 key, which waydesk-server does not use (the keytab's AES keys are exported
+    # regardless; the attribute is what makes the KDC pick them). The object sits in CN=Computers, where computer create puts it.
+    ldbmodify -H /var/lib/samba/private/sam.ldb <<LDIF || { echo "lab dc: could not set msDS-SupportedEncryptionTypes on the computer account; without it the KDC issues RC4 tickets" >&2; exit 1; }
 dn: CN=waydesk,CN=Computers,DC=example,DC=test
 changetype: modify
 replace: msDS-SupportedEncryptionTypes
@@ -61,5 +64,7 @@ fi
 touch /shared/dc-ready
 
 echo "lab dc: starting samba"
-# --no-process-group: samba is PID 1 here and cannot leave the group it is in; --debug-stdout puts its log where docker compose logs shows it.
+# The flags of Debian's own samba-ad-dc.service (--foreground --no-process-group): with --foreground samba never daemonises, so its
+# standard output stays open and --debug-stdout puts the log where docker compose logs shows it. -i would do the same but also end
+# samba when its standard input closes.
 exec /usr/sbin/samba --foreground --no-process-group --debug-stdout -d "${SAMBA_DEBUG:-1}"

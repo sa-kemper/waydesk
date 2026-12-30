@@ -68,12 +68,19 @@ case "$rc" in
     132) echo "  - the client ended with 132: authentication failed (the ticket or the delegated password was refused; see the server's log)" ;;
     133) echo "  - the client ended with 133: negotiation failed (the server did not offer what the client asked for: NLA in nla mode, TLS in tls mode)" ;;
     134) echo "  - the client ended with 134: logon failure" ;;
+    150) echo "  - the client ended with 150: the KDC was not reachable from the client (docker compose logs dc; the client's own kinit above it)" ;;
+    154) echo "  - the client ended with 154: the KDC refused ana's password" ;;
     *) echo "  - the client ended with $rc (xfreerdp3's code, or docker compose's when a container did not start: docker compose logs dc client)" ;;
 esac
 if [ "$found" = yes ]; then
     echo "  - the server logged $WHAT"
 else
     echo "  - the server did not log $WHAT"
+fi
+if grep -q "SPNEGO list does not start with Kerberos" .logs/server.log; then
+    echo "  - the server refused the client's mechanism list: FreeRDP 3 lists Kerberos user-to-user first and plain Kerberos second, and"
+    echo "    sspi then wants the mechListMIC round this build cannot answer (docs/KERBEROS-DESIGN.md, section 11). The ticket itself"
+    echo "    was never looked at: a server-side change, not a lab or domain problem (README.md, Reading a FAIL)"
 fi
 if [ -s .logs/server.log ]; then
     echo "the last 40 lines of the server's log (.logs/server.log):"

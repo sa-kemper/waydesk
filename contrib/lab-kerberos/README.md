@@ -9,9 +9,10 @@ Docker, with the binary the CI built. Nothing is compiled on the machine, and no
 - `server`: Debian 13 with the libraries the package depends on, `libpam-krb5`, and `waydesk-server` from the CI artifact, started as root
   in development mode with `--auth pam` and the Kerberos flags (`server/entrypoint.sh`). PAM checks the delegated password against the domain
   controller (`server/pam-waydesk-server`), as a joined machine with sssd or winbind would.
-- `client`: Debian 13 with FreeRDP 3. It gets a ticket for `ana` with `kinit` and a service ticket with `kvno` (the plain Kerberos checks),
-  then connects once with `xfreerdp3 /sec:nla /auth-pkg-list:'!ntlm,kerberos' +auth-only` as `ana@EXAMPLE.TEST` and ends with FreeRDP's exit
-  code.
+- `client`: Debian 13 with FreeRDP 3 (3.15 in trixie). It gets a ticket for `ana` with `kinit` and a service ticket with `kvno` (the plain
+  Kerberos checks), then connects once with `xfreerdp3 /sec:nla /auth-pkg-list:'!ntlm,kerberos' +auth-only` as `ana@EXAMPLE.TEST` and ends
+  with FreeRDP's exit code. `+auth-only` stops the client after activation, and FreeRDP announces that with an ERROR-level line
+  (`Authentication only, exit status ...`): that line is normal, the exit code is what counts.
 
 What a PASS proves: the server read the keytab and offered NLA with Kerberos only; the client got a ticket for `TERMSRV/waydesk.example.test`
 from the domain and the server decrypted it; the server mapped `ana@EXAMPLE.TEST` to the account `ana`, checked the delegated password
@@ -41,8 +42,8 @@ Later runs reuse the images and the provisioned domain and take about a minute. 
 log of the run is in `.logs/server.log`, and `docker compose logs dc` or `client` (run in this directory) show the rest. The containers are
 left stopped for a look.
 
-`run.sh --tls` runs the same stack with plain TLS login instead of NLA: the server gets no keytab, the client sends the password inside TLS,
-and PAM still checks it against the domain. It passes when the domain, the accounts and pam_krb5 are right; if it passes and the plain run
+`run.sh --tls` runs the same stack with plain TLS login instead of NLA: the daemon is not given the keytab (pam_krb5 still reads it to
+check the KDC's answer), the client sends the password inside TLS, and PAM still checks it against the domain. It passes when the domain, the accounts and pam_krb5 are right; if it passes and the plain run
 fails, the problem is in the NLA path (the service name, the keytab's keys, the mechanism the client offers). `run.sh --no-fetch` keeps the
 binaries already in `.artifact/`.
 
@@ -56,12 +57,14 @@ stops and removes the containers and the volumes (the domain is provisioned agai
 ## Reading a FAIL
 
 `run.sh` prints the client's exit code with its meaning (131 connection failed, 132 authentication failed, 133 the server did not offer what
-the client asked for, 134 logon failure, 124 the client's 90 s limit) and whether the server logged the accepted line, then the last 40 lines
-of the server's log. Places to look:
+the client asked for, 134 logon failure, 150 the KDC was not reachable, 154 wrong password, 124 the client's 90 s limit; the codes are
+FreeRDP's `XF_EXIT_*`) and whether the server logged the accepted line, then the last 40 lines of the server's log. Places to look:
 
 - The domain controller did not become healthy (compose says a dependency failed): `docker compose logs dc`. Provisioning needs the
   `security.NTACL` extended attribute on sysvol; if Samba complains about it, change `cap_add: [SYS_ADMIN]` to `privileged: true` in
-  `compose.yml`. The keytab check is loud: the entrypoint stops when `TERMSRV/waydesk.example.test` has no `aes256-cts-hmac-sha1-96` key.
+  `compose.yml` (the Samba project's own advice for a domain controller in a container). The entrypoint stops when it cannot pin AES on
+  the computer account (without `msDS-SupportedEncryptionTypes` Samba's KDC encrypts the service ticket with the RC4 key, which the server
+  does not use) and when `TERMSRV/waydesk.example.test` has no `aes256-cts-hmac-sha1-96` key in the keytab.
 - The server did not start: its log begins with the keytab's entries (`klist -ket`) and the daemon's start-up line `login: Kerberos (NLA) on
   the RDP port`; a keytab the daemon cannot use is refused with a message naming `--kerberos-keytab`. A library the CI binary needs but the
   image lacks shows up as the image build failing at the `ldd` step (add the package to `server/Dockerfile`).
@@ -69,8 +72,15 @@ of the server's log. Places to look:
 - `Kerberos login refused` with a `reason` in the server's log: the daemon's own rules (`realm_not_allowed`, `delegated_mismatch`,
   `empty_password`); `login rejected (PAM)` right before: pam_krb5 said no (its own messages are in the same log, as the daemon runs it
   in-process).
-- `the client's SPNEGO list does not start with Kerberos`: the client offered another mechanism first; the lab's client pins
-  `/auth-pkg-list:'!ntlm,kerberos'`, so this points at a FreeRDP change.
+- `the client's SPNEGO list does not start with Kerberos` in the server's log, and the client ended with 132: this is the open question of
+  `docs/KERBEROS-DESIGN.md`, section 11, met head-on, and with FreeRDP 3.15 it is the expected result of this lab until the server side
+  changes. FreeRDP 3 lists the Kerberos user-to-user mechanism (OID 1.2.840.113554.1.2.2.3) first and plain Kerberos second
+  (`winpr/libwinpr/sspi/Negotiate/negotiate.c`, `MechTable`; `/auth-pkg-list` can take NTLM out but has no switch for user-to-user). sspi's
+  acceptor does not know the user-to-user OID, picks Kerberos at the second position and, because the client's first choice was not taken,
+  requires the mechListMIC round, in which it looks the principal up in a list of accounts it was never given and fails with
+  `NoCredentials`. The ticket was never looked at. `run.sh` names this case; the remedy is on the server side (hand sspi an identity for the
+  principal the ticket names, or accept the user-to-user mechanism), not in this lab. A Windows client lists MS-KRB5 first (section 11) and
+  does not meet this.
 
 ## Secrets
 
@@ -85,6 +95,8 @@ The GitHub token never enters the repository or the images: `fetch-artifact.sh` 
 - `run.sh`: fetch, build, run, verdict. `fetch-artifact.sh`: the CI artifact `waydesk-server-debian13` into `.artifact/`.
 - `compose.yml`: the three services, one private network, the volumes `dc-data`, `dc-etc` (the domain) and `shared` (the keytab).
 - `dc/`: the domain controller's image and entrypoint (provision, accounts, service name, keytab, then `samba` in the foreground).
-- `server/`: the server's image, `krb5.conf` (the KDC by name, no canonicalisation, `verify_ap_req_nofail`), the PAM service file and the
-  entrypoint (certificate, then `waydesk-server --auth pam --kerberos-keytab ... --kerberos-realms EXAMPLE.TEST`).
+- `server/`: the server's image, `krb5.conf` (the KDC by name, no canonicalisation, `verify_ap_req_nofail`), the PAM service file (pam_krb5
+  takes the first name in the keytab, `TERMSRV/waydesk.example.test`, as the service it checks the KDC's answer with; if it cannot read the
+  keytab it falls back to the library's default, which `verify_ap_req_nofail` then turns into a refusal) and the entrypoint (certificate,
+  then `waydesk-server --auth pam --kerberos-keytab ... --kerberos-realms EXAMPLE.TEST`).
 - `client/`: the client's image, `krb5.conf` and the entrypoint (`kinit`, `kvno`, `xfreerdp3 +auth-only`).
