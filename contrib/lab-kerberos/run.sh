@@ -77,10 +77,11 @@ if [ "$found" = yes ]; then
 else
     echo "  - the server did not log $WHAT"
 fi
-if grep -q "SPNEGO list does not start with Kerberos" .logs/server.log; then
-    echo "  - the server refused the client's mechanism list: FreeRDP 3 lists Kerberos user-to-user first and plain Kerberos second, and"
-    echo "    sspi then wants the mechListMIC round this build cannot answer (docs/KERBEROS-DESIGN.md, section 11). The ticket itself"
-    echo "    was never looked at: a server-side change, not a lab or domain problem (README.md, Reading a FAIL)"
+if grep -q "sspi found no stored identity in the mechListMIC round" .logs/server.log; then
+    echo "  - sspi failed the mechListMIC round for want of a stored identity. FreeRDP 3 lists Kerberos user-to-user first, so that round"
+    echo "    is taken on every login, and the patched sspi (patches/sspi.diff) lets it through; this binary was built without it (an"
+    echo "    older artifact, or a Cargo.toml without the sspi line). The ticket itself was never looked at: a build, not a lab or"
+    echo "    domain problem (README.md, Reading a FAIL)"
 fi
 if [ -s .logs/server.log ]; then
     echo "the last 40 lines of the server's log (.logs/server.log):"

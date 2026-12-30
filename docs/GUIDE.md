@@ -113,8 +113,8 @@ shell's bar shows the same three buttons for the focused window instead.
     session key and bound to the certificate**, and the helper still checks it with PAM. Clients without a ticket are refused on that port. See
     `docs/KERBEROS-DESIGN.md`.
   - A self-signed certificate is fine for a start (`--cert`, `--key`). `--tls-only` forces plain TLS login with `--auth file` (testing).
-- Built on [IronRDP](https://github.com/Devolutions/IronRDP) (`ironrdp-server` 0.13 with three small local patches in
-  `patches/`, see `patches/ironrdp-server.diff`) and `ironrdp-egfx`.
+- Built on [IronRDP](https://github.com/Devolutions/IronRDP) (`ironrdp-server` 0.13 with small local patches in
+  `patches/`, see `patches/ironrdp-server.diff`; its `sspi` 0.21.3 with one, see `patches/sspi.diff`) and `ironrdp-egfx`.
 
 ## Run
 
@@ -161,8 +161,8 @@ matugen 4.2.0 (GPL-2.0-or-later), quickshell 0.3.0 (LGPL-3.0-only) and our patch
 
 ## Licence
 
-Waydesk is licensed under the GNU Affero General Public License, version 3 or later ([LICENSE](../LICENSE)). `patches/ironrdp-server` is a
-modified copy of IronRDP's `ironrdp-server` crate and stays under its own licence (MIT or Apache-2.0, files included there).
+Waydesk is licensed under the GNU Affero General Public License, version 3 or later ([LICENSE](../LICENSE)). `patches/ironrdp-server` and `patches/sspi` are
+modified copies of Devolutions' `ironrdp-server` and `sspi` crates and stay under their own licence (MIT or Apache-2.0, files included there).
 
 ## Sizing
 

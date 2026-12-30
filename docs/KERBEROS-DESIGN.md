@@ -56,7 +56,8 @@ Facts from the sspi 0.21.3 sources that shape the design:
   inside the patched `ironrdp-server` (about 200 lines adapted from `ironrdp-acceptor/src/credssp.rs`).
 - The principal is visible only through the `CredentialsProxy` that sspi asks for "the password of this user" after the
   mechanism accepted. Our proxy accepts every name, records it and answers with a placeholder (with Kerberos the answer is
-  not used to verify anything; an empty answer is an error).
+  not used to verify anything; an empty answer is an error). The list the proxy gives at construction (`auth_data`) is empty,
+  which the patched sspi accepts for Kerberos in the mechListMIC round (section 11).
 - `package_list = "kerberos,!ntlm"` makes sspi refuse NTLM in SPNEGO. A raw NTLM token (what `mstsc` sends when it has no
   ticket) fails earlier, as a decoding error. Either way the client is refused.
 - The key is chosen by the ticket's service name components, byte for byte; the service realm is not checked; the key
@@ -294,20 +295,25 @@ then `samba-tool domain exportkeytab --principal=TERMSRV/desk.example.com@EXAMPL
     restart, login works again.
 11. **Gateway and browser:** the portal's stream and a gateway RDP connection work unchanged with the keytab configured.
 12. **FreeRDP on Linux as a second client:** `kinit ana@EXAMPLE.COM; xfreerdp3 /v:desk.example.com /sec:nla /u:ana /d:EXAMPLE.COM`
-    (FreeRDP 3 does Kerberos through its own krb5). Confirms a client whose SPNEGO list may differ from Windows' (section 11,
+    (FreeRDP 3 does Kerberos through its own krb5). Confirms a client whose SPNEGO list differs from Windows' (section 11,
     MIC path). Note the exact versions and dates in the changelog entry when done.
-13. **Two mechanism orders:** record from a capture (Wireshark on the server's loopback side, with the TLS key) which mechanism
-    each client lists first; if Kerberos is not first, sspi needs the mechListMIC path, which this design cannot satisfy
-    (section 11); the failure is loud.
+13. **Two mechanism orders:** both clients list something other than Kerberos first (FreeRDP user-to-user, Windows NEGOEX;
+    verified in the sources, section 11), so both take the mechListMIC round that the patched sspi lets through; confirm from a
+    capture (Wireshark on the server's loopback side, with the TLS key) that the round is taken and the MIC verified, and
+    that the server's debug log shows `No stored identity for the Kerberos acceptor` once per login.
 
 ## 11. Open questions
 
-- **SPNEGO mechanism order (the MIC path).** When the client lists the chosen Kerberos OID first, sspi needs no mechListMIC
-  and the placeholder proxy suffices. When something else is first (NEGOEX, NTLM) sspi requires a MIC round and looks the
-  principal up in a list of identities given before any principal is known; with an empty list it fails with `NoCredentials`.
-  Our recollection of captures is that a Windows client holding a ticket lists MS-KRB5 first. Must be confirmed with real
-  clients (test 13). If it fails, the fallback is ugly (hand sspi placeholder identities for every allowed account) or
-  upstream (a hook in sspi); neither is in this design.
+- **SPNEGO mechanism order (the MIC path), settled 2026-12-30.** Verified in the sources: FreeRDP 3 lists Kerberos user-to-user,
+  Kerberos, NTLM (`winpr/libwinpr/sspi/Negotiate/negotiate.c`, `MechTable`); Windows lists NEGOEX, MS-KRB5, KRB5, NTLM. sspi knows
+  neither user-to-user nor NEGOEX, so with every real client it takes Kerberos at the second position and, as RFC 4178 section 5
+  demands when the client's first choice is not taken, requires the mechListMIC round. In that round sspi 0.21.3 called
+  `Negotiate::set_auth_identity` before verifying the MIC: it looked the principal up in the identity list given at construction,
+  before any principal is known, and failed with `NoCredentials` on the empty list, although the MIC itself is verified with the
+  ticket's session key and the stored identity is read by nothing on the server side (`query_context_names` answers with the
+  client the ticket named). The MIC round is therefore the normal path, not the exception, and the repository carries sspi as a
+  patched copy (`patches/sspi`, `patches/sspi.diff`, one hunk: an empty list is no error when the mechanism is Kerberos). The
+  alternative, placeholder identities for every allowed account, would have put the account list into the protocol library.
 - **Case of the service name.** sspi matches the ticket's service name components byte for byte. A client that types
   `Desk.Example.com` may get a ticket whose name differs in case from the keytab's `desk.example.com` (whether the KDC
   canonicalises it is not verified; Samba's KDC matches case-insensitively, MIT's client library lower-cases the host, and
@@ -333,7 +339,9 @@ then `samba-tool domain exportkeytab --principal=TERMSRV/desk.example.com@EXAMPL
 - **Audit field names**: `login.kerberos` with `principal`, next to the `login` line of the same connection, rather than
   a `method` field on `login` (that would need `Authenticate` to carry the method, a protocol change). Reviewers may prefer one line.
 - **IronRDP and sspi versions**: sspi's server-side Kerberos is young (fixes land in every release up to 0.24); this design
-  pins what `Cargo.lock` has (0.21.3). A bug found in testing is a reason to move IronRDP first, not to patch sspi.
+  pins what `Cargo.lock` has (0.21.3). A bug found in testing is a reason to move IronRDP first, not to patch sspi; the
+  mechListMIC round (first bullet) is the one exception so far, a one-hunk patch where no upstream version has the behaviour
+  we need, carried the way the `ironrdp-server` copy is.
 
 ## 12. As built (2026-12-30, differences from the draft above)
 
@@ -360,3 +368,10 @@ then `samba-tool domain exportkeytab --principal=TERMSRV/desk.example.com@EXAMPL
   for the primary name and every `add_service_key` entry. Open, to be seen in the lab: sspi answers an MS-KRB5 SPNEGO
   selection with an AP-REP token that carries the plain KRB5 OID (`kerberos/server/mod.rs`, `oids::krb5()`); Windows is
   believed to accept it (MS-KILE describes the two as the same token format), not verified.
+- The mechListMIC round is the normal path (section 11: FreeRDP 3 lists Kerberos user-to-user first, Windows NEGOEX), and sspi
+  0.21.3 failed it with `NoCredentials` for an acceptor without stored identities before looking at the MIC. `patches/sspi` is a
+  copy of sspi 0.21.3 with one change in `Negotiate::set_auth_identity` (`src/negotiate/mod.rs`): an empty identity list is no
+  error when the negotiated mechanism is Kerberos, whose `verify_mic_token` uses the ticket's session key alone. `Cargo.toml`
+  patches `sspi` to that path next to `ironrdp-server`, `Cargo.lock` records it as a path crate, and `patches/sspi.diff` is the
+  whole change. The warning in `credssp.rs` for a `NoCredentials` error now points at a build without the patched copy. Not yet
+  seen passing in the lab at the time of writing.

@@ -213,8 +213,9 @@ impl CredentialsProxy for AnyPrincipal {
     }
 
     fn auth_data(&mut self) -> io::Result<Vec<Self::AuthenticationData>> {
-        // Nothing is known before the ticket. `Negotiate::new_server` only stores this list; it is consulted on the
-        // mechListMIC path alone (docs/KERBEROS-DESIGN.md, section 11).
+        // Nothing is known before the ticket. `Negotiate::new_server` only stores this list; it is consulted in the
+        // mechListMIC round, which every real client's mechanism order forces and which the patched sspi lets through
+        // with an empty list for Kerberos (patches/sspi.diff; docs/KERBEROS-DESIGN.md, section 11).
         Ok(Vec::new())
     }
 }
@@ -301,10 +302,14 @@ impl KerberosSequence {
             Ok(ServerState::Finished(identity)) => (None, CredsspState::Finished(identity)),
             Err(err) => {
                 if err.error.error_type == sspi::ErrorKind::NoCredentials {
-                    // sspi looked the principal up in a list given before any principal is known. That happens when the
-                    // client's SPNEGO list does not start with Kerberos: SPNEGO then needs a mechListMIC round this build
-                    // cannot answer (docs/KERBEROS-DESIGN.md, section 11), not because any password was wrong.
-                    warn!("CredSSP: the client's SPNEGO list does not start with Kerberos; sspi cannot finish the mechListMIC exchange without a known account");
+                    // Our mechanism is never the client's first choice (FreeRDP 3 lists Kerberos user-to-user first,
+                    // Windows NEGOEX), so sspi takes the mechListMIC round and verifies the MIC with the ticket's
+                    // session key; the patched sspi (patches/sspi.diff) lets that round through without a stored
+                    // identity. This error therefore means the build has an unpatched sspi, not that any password was
+                    // wrong (docs/KERBEROS-DESIGN.md, section 11).
+                    warn!(
+                        "CredSSP: sspi found no stored identity in the mechListMIC round; is the patched sspi (patches/sspi.diff) in the build?"
+                    );
                 }
                 (
                     err.ts_request.map(|ts_request| *ts_request),

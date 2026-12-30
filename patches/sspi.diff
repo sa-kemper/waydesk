@@ -1,0 +1,23 @@
+diff -ruN -x .cargo-ok -x Cargo.lock -x target /tmp/claude-1000/s/763395657698/scratchpad/kerberos/sspi-vendor/orig/sspi/src/negotiate/mod.rs patches/sspi/src/negotiate/mod.rs
+--- /tmp/claude-1000/s/763395657698/scratchpad/kerberos/sspi-vendor/orig/sspi/src/negotiate/mod.rs	2006-07-24 03:21:28.000000000 +0200
++++ patches/sspi/src/negotiate/mod.rs	2026-12-30 01:33:55.223617415 +0100
+@@ -335,6 +335,19 @@
+             .collect();
+ 
+         if candidates.is_empty() {
++            // waydesk-server patch: an acceptor that takes any principal has no identities to give
++            // `Negotiate::new_server`; the account is only known once the ticket is in. RFC 4178 section 5 makes the
++            // mechListMIC round mandatory whenever the mechanism taken was not the client's first choice (FreeRDP 3
++            // lists Kerberos user-to-user first, Windows NEGOEX), so with Kerberos this list is consulted on every real
++            // login. `Kerberos::verify_mic_token` checks the MIC with the session key of the ticket alone, and nothing
++            // on the server side reads the stored identity (`query_context_names` answers with the client the ticket
++            // named), so an empty list is no failure for Kerberos. NTLM and PKU2U keep the error: they need the stored
++            // identity to finish.
++            if self.protocol.is_kerberos() {
++                debug!("No stored identity for the Kerberos acceptor; the mechListMIC is checked with the session key");
++                return Ok(());
++            }
++
+             return Err(Error::new(
+                 ErrorKind::NoCredentials,
+                 "user credentials are not found on the server side",

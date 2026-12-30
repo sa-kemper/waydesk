@@ -17,8 +17,8 @@ Docker, with the binary the CI built. Nothing is compiled on the machine, and no
 What a PASS proves: the server read the keytab and offered NLA with Kerberos only; the client got a ticket for `TERMSRV/waydesk.example.test`
 from the domain and the server decrypted it; the server mapped `ana@EXAMPLE.TEST` to the account `ana`, checked the delegated password
 through PAM (pam_krb5 against the KDC, with the KDC's answer verified against the keytab) and logged `login accepted (Kerberos ticket, password
-checked)` for `ana`; the connection went on to activation. What it does not prove: a Windows client (`mstsc`'s mechanism order and its
-credential delegation policy), a session (there is no sway in the server image: the server logs `cannot create session` after the login,
+checked)` for `ana`; the connection went on to activation. What it does not prove: a Windows client (its NEGOEX-first mechanism list takes the same
+mechListMIC round as FreeRDP's, not tried; its credential delegation policy), a session (there is no sway in the server image: the server logs `cannot create session` after the login,
 which is expected here), the root helper's path (`--auth helper`, so no `login.kerberos` audit line is written in this lab; the daemon's own
 log line is what is read), and the replay cache.
 
@@ -72,15 +72,15 @@ FreeRDP's `XF_EXIT_*`) and whether the server logged the accepted line, then the
 - `Kerberos login refused` with a `reason` in the server's log: the daemon's own rules (`realm_not_allowed`, `delegated_mismatch`,
   `empty_password`); `login rejected (PAM)` right before: pam_krb5 said no (its own messages are in the same log, as the daemon runs it
   in-process).
-- `the client's SPNEGO list does not start with Kerberos` in the server's log, and the client ended with 132: this is the open question of
-  `docs/KERBEROS-DESIGN.md`, section 11, met head-on, and with FreeRDP 3.15 it is the expected result of this lab until the server side
-  changes. FreeRDP 3 lists the Kerberos user-to-user mechanism (OID 1.2.840.113554.1.2.2.3) first and plain Kerberos second
-  (`winpr/libwinpr/sspi/Negotiate/negotiate.c`, `MechTable`; `/auth-pkg-list` can take NTLM out but has no switch for user-to-user). sspi's
-  acceptor does not know the user-to-user OID, picks Kerberos at the second position and, because the client's first choice was not taken,
-  requires the mechListMIC round, in which it looks the principal up in a list of accounts it was never given and fails with
-  `NoCredentials`. The ticket was never looked at. `run.sh` names this case; the remedy is on the server side (hand sspi an identity for the
-  principal the ticket names, or accept the user-to-user mechanism), not in this lab. A Windows client lists MS-KRB5 first (section 11) and
-  does not meet this.
+- `sspi found no stored identity in the mechListMIC round` in the server's log, and the client ended with 132: the binary under test was
+  built without the patched sspi (`patches/sspi.diff`). FreeRDP 3 lists the Kerberos user-to-user mechanism (OID 1.2.840.113554.1.2.2.3)
+  first and plain Kerberos second (`winpr/libwinpr/sspi/Negotiate/negotiate.c`, `MechTable`; `/auth-pkg-list` can take NTLM out but has no
+  switch for user-to-user), and Windows lists NEGOEX first; sspi's acceptor knows neither, picks Kerberos at the second position and, as
+  RFC 4178 demands when the client's first choice is not taken, runs the mechListMIC round. Unpatched, sspi 0.21.3 looked the principal up
+  there in a list of accounts it was never given and failed with `NoCredentials` before verifying the MIC; the copy in `patches/sspi` lets
+  a Kerberos acceptor through with an empty list and verifies the MIC with the ticket's session key (`docs/KERBEROS-DESIGN.md`, section
+  11). The ticket was never looked at. `run.sh` names this case; the remedy is a newer artifact (`run.sh` without `--no-fetch`, after a
+  green run of a commit that has `patches/sspi`), not a change in the lab or the domain.
 
 ## Secrets
 

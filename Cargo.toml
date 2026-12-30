@@ -57,3 +57,5 @@ ironrdp-server = { path = "patches/ironrdp-server" }
 cros-libva = { path = "patches/cros-libva" }
 # cros-codecs with the H.264 quantiser in the slice headers instead of the PPS (see patches/cros-codecs.diff).
 cros-codecs = { path = "patches/cros-codecs" }
+# sspi with the mechListMIC round allowed for a Kerberos acceptor that holds no stored identity (see patches/sspi.diff).
+sspi = { path = "patches/sspi" }

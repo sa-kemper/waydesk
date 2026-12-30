@@ -77,5 +77,5 @@ project. No trademark or package-name clearance has been done.
 
 Waydesk is licensed under the GNU Affero General Public License, version 3 or (at the user's option) any later version: [LICENSE](LICENSE). In short: it may be used, studied, changed and shared for any purpose, including at a company and for paid work. Whoever gives others a modified version, or lets them use one over a network, must make its source available under the same licence. Charging for installing, hosting or supporting it is allowed. The text decides, not this summary; if the AGPL does not fit a case, write to [StackCare](https://stackcare.pt/en).
 
-The third-party code in the repository keeps its own licences: `patches/ironrdp-server` is a modified copy of IronRDP's `ironrdp-server` crate (MIT or Apache-2.0, files included there), and the other patches belong to the projects they patch.
+The third-party code in the repository keeps its own licences: `patches/ironrdp-server` and `patches/sspi` are modified copies of Devolutions' `ironrdp-server` and `sspi` crates (MIT or Apache-2.0, files included there), and the other patches belong to the projects they patch.
 The repository also ships three copyleft programs as binaries (matugen, quickshell, a patched pcmanfm-qt); their source is at <https://waydesk.dev/apt/source/>, see [the guide](docs/GUIDE.md#source-of-the-copyleft-programs).
