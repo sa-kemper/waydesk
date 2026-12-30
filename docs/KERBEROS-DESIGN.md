@@ -375,3 +375,5 @@ then `samba-tool domain exportkeytab --principal=TERMSRV/desk.example.com@EXAMPL
   patches `sspi` to that path next to `ironrdp-server`, `Cargo.lock` records it as a path crate, and `patches/sspi.diff` is the
   whole change. The warning in `credssp.rs` for a `NoCredentials` error now points at a build without the patched copy. Not yet
   seen passing in the lab at the time of writing.
+
+- **picky-asn1-der 0.5.8 or later is required** (Cargo.lock, 2026-12-30). FreeRDP's SPNEGO NegTokenTarg carries only a responseToken, no negState; picky-asn1-der up to 0.5.7 left the decoder in raw-DER mode after the absent `Optional` field, so the responseToken came out wrong and sspi's Kerberos acceptor answered "expected TgtReq or ApReq" to a correct AP-REQ (picky-rs #592, the regression IronRDP #2371; `src/kerberos.rs`, tests `freerdp_ap_req`). sspi 0.21.3 asks for `picky-asn1-der = "0.5"`, so the lockfile pins the fixed version; a lockfile regenerated from scratch takes it or a later one by itself.
