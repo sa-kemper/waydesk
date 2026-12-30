@@ -39,3 +39,4 @@ Date: 2026-12-29. Status: proposed.
 
 ## Evidence
 `patches/sspi.diff` (the one hunk), `docs/KERBEROS-DESIGN.md` (the design, the threat table, the replay cache, the test plan), `docs/KERBEROS-ISSUE.md` (the question), the sources of sspi 0.21.3 (`src/credssp/`, `src/kerberos/server/`, `src/negotiate.rs`), ironrdp-acceptor 0.10.0 (`src/credssp.rs`, `src/connection.rs`) and ironrdp-connector 0.10.0 as pinned by `Cargo.lock`; [003](003-ironrdp-patched-copy.md), [009](009-network-exposure-and-login.md).
+- The CI lab (`contrib/lab-kerberos`, `.github/workflows/ci.yml` job `lab`) passed on 2026-12-30 with FreeRDP 3.15 against a Samba domain, after two fixes that the lab alone could find: the patched sspi copy for the mechListMIC round and picky-asn1-der 0.5.8 for FreeRDP's SPNEGO envelope.

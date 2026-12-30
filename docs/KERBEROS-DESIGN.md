@@ -1,6 +1,6 @@
 # waydesk: Kerberos login over NLA (design draft, 2026-12-29)
 
-Status: built on 2026-12-30 (commit cb3a7d4 and the review that followed, section 12), not yet tried against a domain; read against the sources a second time on 2026-12-30 (the critique in the work plan). It answers the question in `docs/KERBEROS-ISSUE.md` and the open item "no NLA" of
+Status: built on 2026-12-30 (commit cb3a7d4 and the review that followed, section 12), not yet tried against a domain; read against the sources a second time on 2026-12-30 (the critique in the work plan). It answers the question in `docs/KERBEROS-ISSUE.md` and the open item "no NLA" of Verified end to end on 2026-12-30 in the CI lab (contrib/lab-kerberos, GitHub Actions run 52653318314 of the fork sa-kemper/waydesk): a Samba domain, the server with the CI's binary and pam_krb5, FreeRDP 3.15 with a ticket over NLA; the ticket for TERMSRV/waydesk.example.test was accepted on the mechListMIC path, the delegated password passed PAM, the daemon logged the Kerberos login for ana, and the client ended with 0. Not yet tried: Windows (mstsc, the NEGOEX-first list) and a real Active Directory.
 decision 009 with the smallest version that is worth having: a domain-joined Windows PC opens the desktop with its Kerberos
 ticket, and the root helper still checks a password before it starts a session. Written from the sources of sspi 0.21.3,
 ironrdp-acceptor 0.10.0 and ironrdp-connector 0.10.0 (the versions pinned by `Cargo.lock`) and from this repository; where a
